@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Play, TrendingUp, Heart, Scale, Utensils, Beef, Wheat, Droplet, Dumbbell, Moon, Clock, CheckSquare } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
@@ -11,6 +12,7 @@ import { AppHeader } from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { DAY_NAMES, MEAL_LABELS, type DayOfWeek, type MealType } from '../types/database';
 import { format } from 'date-fns';
+import { loadWorkoutDraft, clearWorkoutDraft, getWeightUnit, KG_TO_LBS } from '../lib/workoutDraft';
 
 // YYYY-MM-DD in local (browser) time — matches what we write to habit_logs from the client.
 function ymd(d: Date): string {
@@ -87,6 +89,8 @@ export default function HomePage() {
   const rizeYesterday = getRize(yesterdayLocal);
 
   const navigate = useNavigate();
+  const [draft, setDraft] = useState(loadWorkoutDraft);
+  const weightUnit = getWeightUnit();
 
   const healthToday = getHealthToday();
 
@@ -124,6 +128,37 @@ export default function HomePage() {
     <div className="page">
       <AppHeader title="Dashboard" subtitle={format(today, 'EEEE, MMMM d')} />
 
+      {/* Unfinished workout (e.g. the app was closed mid-session) */}
+      {draft && (() => {
+        const total = draft.exercises.reduce((n, ex) => n + ex.sets.length, 0);
+        return (
+          <div className="resume-banner">
+            <div>
+              <div className="resume-banner-title">Workout in progress</div>
+              <div className="resume-banner-sub">
+                {draft.templateName ?? 'Workout'} · {draft.completedSetIds.length}/{total} sets · started {format(new Date(draft.startedAt), 'h:mm a')}
+              </div>
+            </div>
+            <div className="resume-banner-actions">
+              <button
+                className="btn btn-outline btn-small"
+                onClick={() => {
+                  if (window.confirm('Discard this unfinished workout? Logged sets will be lost.')) {
+                    clearWorkoutDraft();
+                    setDraft(null);
+                  }
+                }}
+              >
+                Discard
+              </button>
+              <button className="btn btn-primary btn-small" onClick={() => navigate(`/workout/${draft.templateId}`)}>
+                <Play size={14} /> Resume
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Health vitals strip */}
       {healthToday && (
         <div className="dash-vitals">
@@ -159,9 +194,12 @@ export default function HomePage() {
             <div className="dash-vital">
               <Scale size={14} />
               <span className="dash-vital-val">
-                {healthToday.weight_unit === 'kg' ? (healthToday.weight * 2.20462).toFixed(0) : healthToday.weight}
+                {(() => {
+                  const kg = healthToday.weight_unit === 'lbs' ? healthToday.weight / KG_TO_LBS : healthToday.weight;
+                  return weightUnit === 'kg' ? kg.toFixed(1) : (kg * KG_TO_LBS).toFixed(0);
+                })()}
               </span>
-              <span className="dash-vital-label">lbs</span>
+              <span className="dash-vital-label">{weightUnit}</span>
             </div>
           )}
           {rizeYesterday && (

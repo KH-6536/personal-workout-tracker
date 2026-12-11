@@ -10,7 +10,9 @@ import type { ActiveExercise, ActiveSet, SplitTemplate, WorkoutSet } from '../ty
 import { PRESET_EXERCISES, MUSCLE_GROUPS } from '../lib/exercises';
 import LoadingSpinner from '../components/LoadingSpinner';
 import RestTimer from '../components/RestTimer';
+import BodyweightCard from '../components/BodyweightCard';
 import { format } from 'date-fns';
+import { loadWorkoutDraft, saveWorkoutDraft, clearWorkoutDraft, type WorkoutDraft } from '../lib/workoutDraft';
 
 function generateId() {
   return Math.random().toString(36).substring(2, 11);
@@ -112,18 +114,62 @@ export default function ActiveWorkoutPage() {
   const { getPreviousSets } = usePreviousSets(user?.id);
   const { exercises: userExercises, addExercise } = useExercises(user?.id);
 
+  // Restore an in-progress workout for this template if the app was killed/reloaded.
+  const [restored] = useState<WorkoutDraft | null>(() => {
+    const draft = loadWorkoutDraft();
+    return draft && draft.templateId === templateId ? draft : null;
+  });
+
   const [template, setTemplate] = useState<SplitTemplate | null>(null);
-  const [exercises, setExercises] = useState<ActiveExercise[]>([]);
-  const [collapsedExercises, setCollapsedExercises] = useState<Set<string>>(new Set());
-  const [completedSets, setCompletedSets] = useState<Set<string>>(new Set());
-  const [startedAt] = useState(new Date().toISOString());
+  const [exercises, setExercises] = useState<ActiveExercise[]>(() => restored?.exercises ?? []);
+  const [collapsedExercises, setCollapsedExercises] = useState<Set<string>>(
+    () => new Set(restored?.collapsedExerciseIds ?? [])
+  );
+  const [completedSets, setCompletedSets] = useState<Set<string>>(
+    () => new Set(restored?.completedSetIds ?? [])
+  );
+  const [startedAt] = useState(() => restored?.startedAt ?? new Date().toISOString());
   const [saving, setSaving] = useState(false);
-  const [initialized, setInitialized] = useState(false);
+  const [initialized, setInitialized] = useState(() => restored !== null);
   const [showTimer, setShowTimer] = useState(false);
   const [swappingExercise, setSwappingExercise] = useState<string | null>(null);
   const [showAddExercise, setShowAddExercise] = useState(false);
 
   const previousDataRef = useRef<Record<string, WorkoutSet[]>>({});
+  const finishedRef = useRef(false);
+
+  // Starting a different split while another one is unfinished: confirm before
+  // the new workout overwrites the saved one.
+  const confirmedRef = useRef(false);
+  useEffect(() => {
+    if (restored || confirmedRef.current) return;
+    confirmedRef.current = true;
+    const other = loadWorkoutDraft();
+    if (!other || other.templateId === templateId) return;
+    const hasProgress =
+      other.completedSetIds.length > 0 ||
+      other.exercises.some((ex) => ex.sets.some((s) => s.reps || s.weight));
+    if (!hasProgress) return;
+    const discard = window.confirm(
+      `You have an unfinished ${other.templateName ?? 'workout'}. Discard it and start this one?`
+    );
+    if (!discard) navigate(`/workout/${other.templateId}`, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist every change so a killed/backgrounded app doesn't lose progress.
+  useEffect(() => {
+    if (!initialized || !templateId || finishedRef.current) return;
+    saveWorkoutDraft({
+      templateId,
+      templateName: template?.name ?? restored?.templateName ?? null,
+      startedAt,
+      updatedAt: new Date().toISOString(),
+      exercises,
+      completedSetIds: [...completedSets],
+      collapsedExerciseIds: [...collapsedExercises],
+    });
+  }, [initialized, templateId, template, restored, startedAt, exercises, completedSets, collapsedExercises]);
 
   useEffect(() => {
     if (!templateId) return;
@@ -394,6 +440,8 @@ export default function ActiveWorkoutPage() {
         if (setsError) throw setsError;
       }
 
+      finishedRef.current = true;
+      clearWorkoutDraft();
       navigate('/', { replace: true });
     } catch (err) {
       console.error('Error saving workout:', err);
@@ -415,7 +463,7 @@ export default function ActiveWorkoutPage() {
       {/* Header */}
       <div className="workout-header">
         <div className="workout-header-left">
-          <button className="btn-icon" onClick={() => navigate(-1)}>
+          <button className="btn-icon" onClick={() => navigate('/')} title="Back (workout stays saved)">
             <ArrowLeft size={24} />
           </button>
           <div>
@@ -446,6 +494,9 @@ export default function ActiveWorkoutPage() {
           />
         </div>
       </div>
+
+      {/* Bodyweight */}
+      {user && <BodyweightCard userId={user.id} />}
 
       {/* Exercises */}
       <div className="exercises-list">

@@ -82,7 +82,17 @@ export async function syncUserData(userId: string) {
     }
   }
 
-  if (body) {
+  // Whoop's body weight is just the static profile value. Only use it to fill
+  // an empty day so a manually logged weigh-in is never overwritten.
+  const { data: existingRow } = await supabaseAdmin
+    .from('health_metrics')
+    .select('weight')
+    .eq('user_id', userId)
+    .eq('date', todayStr)
+    .maybeSingle();
+  const hasWeightAlready = existingRow?.weight != null;
+
+  if (body && !hasWeightAlready) {
     if (body.weight_kilogram != null) {
       metrics.weight = body.weight_kilogram;
       metrics.weight_unit = 'kg';
