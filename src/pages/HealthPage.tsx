@@ -5,6 +5,7 @@ import { useHealthMetrics, useWhoopConnection } from '../hooks/useHealthMetrics'
 import { AppHeader } from '../components/Layout';
 import { supabase } from '../lib/supabase';
 import BodyweightCard from '../components/BodyweightCard';
+import WeightTrendCard from '../components/WeightTrendCard';
 import { getWeightUnit, KG_TO_LBS, type WeightUnit } from '../lib/workoutDraft';
 
 type TimeRange = 7 | 30;
@@ -106,7 +107,7 @@ function TrendCard({
 
 export default function HealthPage() {
   const { user } = useAuth();
-  const { loading, getToday, getDateRange, refetch } = useHealthMetrics(user?.id);
+  const { metrics, loading, getToday, getDateRange, refetch } = useHealthMetrics(user?.id);
   const { isConnected, isExpired, loading: connLoading } = useWhoopConnection(user?.id);
   const [syncing, setSyncing] = useState(false);
   const [timeRange, setTimeRange] = useState<TimeRange>(7);
@@ -166,9 +167,6 @@ export default function HealthPage() {
     const kg = rowUnit === 'lbs' ? w / KG_TO_LBS : w;
     return weightUnit === 'kg' ? kg : kg * KG_TO_LBS;
   };
-  const weightTrend = rangeData
-    .filter((m) => m.weight != null)
-    .map((m) => ({ date: m.date, value: Math.round(toUnit(Number(m.weight), m.weight_unit) * 10) / 10 }));
   const recoveryTrend = buildTrend('recovery_score');
   const hrvTrend = buildTrend('hrv');
   const sleepTrend = rangeData
@@ -235,6 +233,7 @@ export default function HealthPage() {
           {user && (
             <BodyweightCard userId={user.id} onSaved={refetch} onUnitChange={setWeightUnitState} />
           )}
+          <WeightTrendCard metrics={metrics} unit={weightUnit} />
           <div className="health-metrics-grid">
             <MetricCard
               label="Recovery"
@@ -327,7 +326,6 @@ export default function HealthPage() {
             <TrendCard label="Recovery" data={recoveryTrend} unit="%" color="var(--success)" />
             <TrendCard label="HRV" data={hrvTrend} unit="ms" color="var(--accent)" />
             <TrendCard label="Sleep" data={sleepTrend} unit="hrs" color="#a855f7" />
-            <TrendCard label="Weight" data={weightTrend} unit={weightUnit} color="var(--text-secondary)" />
           </div>
         </>
       )}
