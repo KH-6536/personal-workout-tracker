@@ -4,6 +4,8 @@ import { useAuth } from '../hooks/useAuth';
 import { useHealthMetrics, useWhoopConnection } from '../hooks/useHealthMetrics';
 import { AppHeader } from '../components/Layout';
 import { supabase } from '../lib/supabase';
+import BodyweightCard from '../components/BodyweightCard';
+import { getWeightUnit, KG_TO_LBS, type WeightUnit } from '../lib/workoutDraft';
 
 type TimeRange = 7 | 30;
 
@@ -108,6 +110,7 @@ export default function HealthPage() {
   const { isConnected, isExpired, loading: connLoading } = useWhoopConnection(user?.id);
   const [syncing, setSyncing] = useState(false);
   const [timeRange, setTimeRange] = useState<TimeRange>(7);
+  const [weightUnit, setWeightUnitState] = useState<WeightUnit>(getWeightUnit);
 
   const today = getToday();
   const rangeData = getDateRange(timeRange);
@@ -158,18 +161,22 @@ export default function HealthPage() {
       .map((m) => ({ date: m.date, value: Number(m[key]) }));
   };
 
-  const weightTrend = buildTrend('weight');
+  // Weight is stored in kg (Whoop + manual entries); legacy rows may be lbs.
+  const toUnit = (w: number, rowUnit: string | null) => {
+    const kg = rowUnit === 'lbs' ? w / KG_TO_LBS : w;
+    return weightUnit === 'kg' ? kg : kg * KG_TO_LBS;
+  };
+  const weightTrend = rangeData
+    .filter((m) => m.weight != null)
+    .map((m) => ({ date: m.date, value: Math.round(toUnit(Number(m.weight), m.weight_unit) * 10) / 10 }));
   const recoveryTrend = buildTrend('recovery_score');
   const hrvTrend = buildTrend('hrv');
   const sleepTrend = rangeData
     .filter((m) => m.sleep_duration_minutes != null)
     .map((m) => ({ date: m.date, value: Number(m.sleep_duration_minutes) / 60 }));
 
-  // Convert weight for display (stored as kg, show in lbs if unit is lbs)
   const displayWeight = today?.weight != null
-    ? today.weight_unit === 'kg'
-      ? `${(today.weight * 2.20462).toFixed(1)}`
-      : `${today.weight}`
+    ? toUnit(Number(today.weight), today.weight_unit).toFixed(1)
     : null;
 
   return (
@@ -225,6 +232,9 @@ export default function HealthPage() {
       ) : (
         <>
           <h3 className="section-title">Today</h3>
+          {user && (
+            <BodyweightCard userId={user.id} onSaved={refetch} onUnitChange={setWeightUnitState} />
+          )}
           <div className="health-metrics-grid">
             <MetricCard
               label="Recovery"
@@ -274,7 +284,7 @@ export default function HealthPage() {
             <MetricCard
               label="Weight"
               value={displayWeight}
-              unit="lbs"
+              unit={weightUnit}
               icon={<Scale size={20} />}
               color="neutral"
             />
@@ -317,7 +327,7 @@ export default function HealthPage() {
             <TrendCard label="Recovery" data={recoveryTrend} unit="%" color="var(--success)" />
             <TrendCard label="HRV" data={hrvTrend} unit="ms" color="var(--accent)" />
             <TrendCard label="Sleep" data={sleepTrend} unit="hrs" color="#a855f7" />
-            <TrendCard label="Weight" data={weightTrend} unit="lbs" color="var(--text-secondary)" />
+            <TrendCard label="Weight" data={weightTrend} unit={weightUnit} color="var(--text-secondary)" />
           </div>
         </>
       )}

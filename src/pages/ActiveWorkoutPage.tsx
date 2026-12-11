@@ -10,7 +10,6 @@ import type { ActiveExercise, ActiveSet, SplitTemplate, WorkoutSet } from '../ty
 import { PRESET_EXERCISES, MUSCLE_GROUPS } from '../lib/exercises';
 import LoadingSpinner from '../components/LoadingSpinner';
 import RestTimer from '../components/RestTimer';
-import BodyweightCard from '../components/BodyweightCard';
 import { format } from 'date-fns';
 import { loadWorkoutDraft, saveWorkoutDraft, clearWorkoutDraft, type WorkoutDraft } from '../lib/workoutDraft';
 
@@ -494,9 +493,6 @@ export default function ActiveWorkoutPage() {
           />
         </div>
       </div>
-
-      {/* Bodyweight */}
-      {user && <BodyweightCard userId={user.id} />}
 
       {/* Exercises */}
       <div className="exercises-list">

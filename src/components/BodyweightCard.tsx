@@ -17,7 +17,15 @@ function rowToKg(weight: number, rowUnit: string | null) {
   return rowUnit === 'lbs' ? weight / KG_TO_LBS : weight;
 }
 
-export default function BodyweightCard({ userId }: { userId: string }) {
+export default function BodyweightCard({
+  userId,
+  onSaved,
+  onUnitChange,
+}: {
+  userId: string;
+  onSaved?: () => void;
+  onUnitChange?: (unit: WeightUnit) => void;
+}) {
   const [unit, setUnit] = useState<WeightUnit>(getWeightUnit);
   const [input, setInput] = useState('');
   const [todayKg, setTodayKg] = useState<number | null>(null);
@@ -56,6 +64,7 @@ export default function BodyweightCard({ userId }: { userId: string }) {
     }
     setUnit(next);
     setWeightUnit(next);
+    onUnitChange?.(next);
   };
 
   const save = async () => {
@@ -85,6 +94,7 @@ export default function BodyweightCard({ userId }: { userId: string }) {
 
       setTodayKg(kg);
       setInput('');
+      onSaved?.();
       setJustSaved(true);
       setTimeout(() => setJustSaved(false), 2000);
     } catch (err) {
