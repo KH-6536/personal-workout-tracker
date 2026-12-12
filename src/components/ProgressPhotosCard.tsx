@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Camera, ChevronRight } from 'lucide-react';
-import { useProgressPhotos, localYmd, latestByPose, type PhotoWithUrl } from '../hooks/useProgressPhotos';
-import PhotoBooth from './PhotoBooth';
+import { useProgressPhotos, localYmd, type PhotoWithUrl } from '../hooks/useProgressPhotos';
+import PhotoCaptureButtons from './PhotoCaptureButtons';
 import ProgressPhotoSlots from './ProgressPhotoSlots';
 import ProgressPhotoViewer from './ProgressPhotoViewer';
 
@@ -12,7 +12,6 @@ export default function ProgressPhotosCard({ userId }: { userId: string }) {
   const { photos, savePhoto, saveSession, deletePhoto } = useProgressPhotos(userId);
   const [today] = useState(() => localYmd());
   const [viewing, setViewing] = useState<PhotoWithUrl | null>(null);
-  const [booth, setBooth] = useState(false);
   const doneToday = photos.filter((p) => p.photo_date === today).length;
 
   return (
@@ -27,9 +26,11 @@ export default function ProgressPhotosCard({ userId }: { userId: string }) {
           History <ChevronRight size={14} />
         </button>
       </div>
-      <button className="btn btn-primary btn-full photo-take-btn" onClick={() => setBooth(true)}>
-        <Camera size={16} /> {doneToday === 3 ? 'Retake all 3' : 'Take pictures'}
-      </button>
+      <PhotoCaptureButtons
+        photos={photos}
+        onSaveSession={(shots) => saveSession(today, shots)}
+        takeLabel={doneToday === 3 ? 'Retake all 3' : 'Take pictures'}
+      />
       <ProgressPhotoSlots
         date={today}
         photos={photos}
@@ -37,13 +38,6 @@ export default function ProgressPhotosCard({ userId }: { userId: string }) {
         onDelete={deletePhoto}
         onView={setViewing}
       />
-      {booth && (
-        <PhotoBooth
-          ghostUrls={latestByPose(photos)}
-          onSave={(shots) => saveSession(today, shots)}
-          onClose={() => setBooth(false)}
-        />
-      )}
       {viewing && <ProgressPhotoViewer photos={photos} initial={viewing} onClose={() => setViewing(null)} />}
     </div>
   );

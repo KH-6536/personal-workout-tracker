@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight, Camera } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDays, format, parseISO } from 'date-fns';
 import { useAuth } from '../hooks/useAuth';
-import { useProgressPhotos, localYmd, latestByPose, type PhotoWithUrl } from '../hooks/useProgressPhotos';
-import PhotoBooth from '../components/PhotoBooth';
+import { useProgressPhotos, localYmd, type PhotoWithUrl } from '../hooks/useProgressPhotos';
+import PhotoCaptureButtons from '../components/PhotoCaptureButtons';
 import ProgressPhotoSlots from '../components/ProgressPhotoSlots';
 import ProgressPhotoViewer from '../components/ProgressPhotoViewer';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -17,7 +17,6 @@ export default function ProgressPhotosPage() {
   const [today] = useState(() => localYmd());
   const [date, setDate] = useState(today);
   const [viewing, setViewing] = useState<PhotoWithUrl | null>(null);
-  const [booth, setBooth] = useState(false);
 
   const shiftDate = (n: number) => {
     const next = localYmd(addDays(parseISO(date), n));
@@ -51,9 +50,11 @@ export default function ProgressPhotosPage() {
         </button>
       </div>
 
-      <button className="btn btn-primary btn-full photo-take-btn" onClick={() => setBooth(true)}>
-        <Camera size={16} /> Take pictures{date === today ? '' : ` for ${format(parseISO(date), 'MMM d')}`}
-      </button>
+      <PhotoCaptureButtons
+        photos={photos}
+        onSaveSession={(shots) => saveSession(date, shots)}
+        takeLabel={date === today ? 'Take pictures' : `Take for ${format(parseISO(date), 'MMM d')}`}
+      />
       <ProgressPhotoSlots
         date={date}
         photos={photos}
@@ -90,13 +91,6 @@ export default function ProgressPhotosPage() {
         </div>
       )}
 
-      {booth && (
-        <PhotoBooth
-          ghostUrls={latestByPose(photos)}
-          onSave={(shots) => saveSession(date, shots)}
-          onClose={() => setBooth(false)}
-        />
-      )}
       {viewing && (
         <ProgressPhotoViewer photos={photos} initial={viewing} onClose={() => setViewing(null)} />
       )}
