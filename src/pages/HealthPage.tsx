@@ -6,6 +6,7 @@ import { AppHeader } from '../components/Layout';
 import { supabase } from '../lib/supabase';
 import BodyweightCard from '../components/BodyweightCard';
 import WeightTrendCard from '../components/WeightTrendCard';
+import ProgressPhotosCard from '../components/ProgressPhotosCard';
 import { getWeightUnit, KG_TO_LBS, type WeightUnit } from '../lib/workoutDraft';
 
 type TimeRange = 7 | 30;
@@ -234,6 +235,7 @@ export default function HealthPage() {
             <BodyweightCard userId={user.id} onSaved={refetch} onUnitChange={setWeightUnitState} />
           )}
           <WeightTrendCard metrics={metrics} unit={weightUnit} />
+          {user && <ProgressPhotosCard userId={user.id} />}
           <div className="health-metrics-grid">
             <MetricCard
               label="Recovery"

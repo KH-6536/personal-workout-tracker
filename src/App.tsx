@@ -11,6 +11,7 @@ import NutritionPage from './pages/NutritionPage';
 import NutritionAnalyticsPage from './pages/NutritionAnalyticsPage';
 import HabitsPage from './pages/HabitsPage';
 import SchedulePage from './pages/SchedulePage';
+import ProgressPhotosPage from './pages/ProgressPhotosPage';
 import LoadingSpinner from './components/LoadingSpinner';
 
 function ProtectedRoutes() {
@@ -26,6 +27,7 @@ function ProtectedRoutes() {
         <Route path="history" element={<HistoryPage />} />
         <Route path="templates" element={<TemplatesPage />} />
         <Route path="health" element={<HealthPage />} />
+        <Route path="health/photos" element={<ProgressPhotosPage />} />
         <Route path="nutrition" element={<NutritionPage />} />
         <Route path="nutrition/analytics" element={<NutritionAnalyticsPage />} />
         <Route path="habits" element={<HabitsPage />} />

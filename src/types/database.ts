@@ -317,3 +317,21 @@ export interface GcalConnection {
   created_at: string;
   updated_at: string;
 }
+
+export type PhotoPose = 'front' | 'side' | 'back';
+
+export const PHOTO_POSES: { pose: PhotoPose; label: string }[] = [
+  { pose: 'front', label: 'Front' },
+  { pose: 'side', label: 'Side' },
+  { pose: 'back', label: 'Back' },
+];
+
+export interface ProgressPhoto {
+  id: string;
+  user_id: string;
+  photo_date: string; // YYYY-MM-DD, local
+  pose: PhotoPose;
+  storage_path: string;
+  created_at: string;
+  updated_at: string;
+}
