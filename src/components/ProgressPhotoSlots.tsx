@@ -53,7 +53,7 @@ function Slot({
       {photo?.url ? (
         <>
           <button className="photo-slot-img" onClick={onView} aria-label={`View ${label} photo`}>
-            <img src={photo.url} alt={`${label} progress photo`} loading="lazy" />
+            <img src={photo.thumbUrl ?? photo.url} alt={`${label} progress photo`} loading="lazy" />
           </button>
           <div className="photo-slot-actions">
             <button className="photo-slot-action" onClick={() => inputRef.current?.click()} disabled={!!busy} title="Retake">

@@ -9,6 +9,7 @@ create table public.progress_photos (
   photo_date date not null,          -- user's local date
   pose text not null check (pose in ('front', 'side', 'back')),
   storage_path text not null,        -- object path inside the progress-photos bucket
+  thumb_path text,                   -- small preview for grids (full-res stays in storage_path)
   created_at timestamptz default now() not null,
   updated_at timestamptz default now() not null,
   unique (user_id, photo_date, pose)

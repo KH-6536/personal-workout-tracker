@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Camera } from 'lucide-react';
 import { addDays, format, parseISO } from 'date-fns';
 import { useAuth } from '../hooks/useAuth';
-import { useProgressPhotos, localYmd, type PhotoWithUrl } from '../hooks/useProgressPhotos';
+import { useProgressPhotos, localYmd, latestByPose, type PhotoWithUrl } from '../hooks/useProgressPhotos';
+import PhotoBooth from '../components/PhotoBooth';
 import ProgressPhotoSlots from '../components/ProgressPhotoSlots';
 import ProgressPhotoViewer from '../components/ProgressPhotoViewer';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -12,10 +13,11 @@ import { PHOTO_POSES } from '../types/database';
 export default function ProgressPhotosPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { photos, loading, savePhoto, deletePhoto } = useProgressPhotos(user?.id);
+  const { photos, loading, savePhoto, saveSession, deletePhoto } = useProgressPhotos(user?.id);
   const [today] = useState(() => localYmd());
   const [date, setDate] = useState(today);
   const [viewing, setViewing] = useState<PhotoWithUrl | null>(null);
+  const [booth, setBooth] = useState(false);
 
   const shiftDate = (n: number) => {
     const next = localYmd(addDays(parseISO(date), n));
@@ -49,6 +51,9 @@ export default function ProgressPhotosPage() {
         </button>
       </div>
 
+      <button className="btn btn-primary btn-full photo-take-btn" onClick={() => setBooth(true)}>
+        <Camera size={16} /> Take pictures{date === today ? '' : ` for ${format(parseISO(date), 'MMM d')}`}
+      </button>
       <ProgressPhotoSlots
         date={date}
         photos={photos}
@@ -73,7 +78,7 @@ export default function ProgressPhotosPage() {
                   const p = photos.find((x) => x.photo_date === d && x.pose === pose);
                   return p?.url ? (
                     <button key={pose} className="photo-history-thumb" onClick={() => setViewing(p)}>
-                      <img src={p.url} alt={`${label} ${d}`} loading="lazy" />
+                      <img src={p.thumbUrl ?? p.url} alt={`${label} ${d}`} loading="lazy" />
                     </button>
                   ) : (
                     <div key={pose} className="photo-history-thumb photo-history-thumb--empty">{label}</div>
@@ -85,6 +90,13 @@ export default function ProgressPhotosPage() {
         </div>
       )}
 
+      {booth && (
+        <PhotoBooth
+          ghostUrls={latestByPose(photos)}
+          onSave={(shots) => saveSession(date, shots)}
+          onClose={() => setBooth(false)}
+        />
+      )}
       {viewing && (
         <ProgressPhotoViewer photos={photos} initial={viewing} onClose={() => setViewing(null)} />
       )}

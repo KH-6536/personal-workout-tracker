@@ -332,6 +332,7 @@ export interface ProgressPhoto {
   photo_date: string; // YYYY-MM-DD, local
   pose: PhotoPose;
   storage_path: string;
+  thumb_path: string | null;
   created_at: string;
   updated_at: string;
 }
