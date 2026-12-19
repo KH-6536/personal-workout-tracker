@@ -43,19 +43,22 @@ create index time_blocks_calendar_idx on public.time_blocks (calendar_id, block_
 -- Carry over an existing single-calendar connection as "Google Calendar",
 -- and re-key its already-synced blocks so the next sync updates them in place
 -- (external ids are now prefixed with the feed id, so the same meeting on two
--- calendars can't collide).
-with moved as (
-  insert into public.calendar_feeds (user_id, name, color, ical_url, last_synced_at, last_error)
-  select user_id, 'Google Calendar', '#3b82f6', ical_url, last_synced_at, last_error
-  from public.gcal_connections
-  returning id, user_id
-)
-update public.time_blocks tb
-set calendar_id = moved.id,
-    external_id = moved.id::text || '::' || tb.external_id
-from moved
-where tb.user_id = moved.user_id
-  and tb.source = 'gcal'
-  and tb.external_id is not null;
-
--- gcal_connections is left in place (unused) so this can be rolled back safely.
+-- calendars can't collide). Skipped when migration 007 was never applied.
+do $$
+begin
+  if to_regclass('public.gcal_connections') is not null then
+    with moved as (
+      insert into public.calendar_feeds (user_id, name, color, ical_url, last_synced_at, last_error)
+      select user_id, 'Google Calendar', '#3b82f6', ical_url, last_synced_at, last_error
+      from public.gcal_connections
+      returning id, user_id
+    )
+    update public.time_blocks tb
+    set calendar_id = moved.id,
+        external_id = moved.id::text || '::' || tb.external_id
+    from moved
+    where tb.user_id = moved.user_id
+      and tb.source = 'gcal'
+      and tb.external_id is not null;
+  end if;
+end $$;
