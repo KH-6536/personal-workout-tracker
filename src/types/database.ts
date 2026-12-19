@@ -299,6 +299,7 @@ export interface TimeBlock {
   completed_at: string | null;
   source: 'manual' | 'gcal';
   external_id: string | null;
+  calendar_id: string | null; // which calendar feed a synced block came from
   created_at: string;
   updated_at: string;
 }
@@ -308,9 +309,12 @@ export interface TimeBlockWithCategory extends TimeBlock {
   category: BlockCategory | null;
 }
 
-// Google Calendar connection (iCal URL sync).
-export interface GcalConnection {
+// A connected calendar (Google Calendar secret iCal address). Users can have several.
+export interface CalendarFeed {
+  id: string;
   user_id: string;
+  name: string;
+  color: string;
   ical_url: string;
   last_synced_at: string | null;
   last_error: string | null;

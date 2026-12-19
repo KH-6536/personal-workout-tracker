@@ -4575,3 +4575,155 @@ textarea {
   justify-content: center;
   cursor: pointer;
 }
+
+/* ============================================
+   Schedule — multiple calendars
+   ============================================ */
+.sched-cal-bar {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.65rem 0.75rem;
+  margin-bottom: 1rem;
+}
+.sched-cal-bar.has-error {
+  border-color: rgba(239, 68, 68, 0.4);
+}
+.sched-cal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.sched-cal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sched-cal-chip.off {
+  background: transparent;
+  color: var(--text-muted);
+  text-decoration: line-through;
+}
+.sched-cal-chip-eye {
+  opacity: 0.45;
+}
+.sched-cal-chip-warn {
+  color: var(--danger);
+}
+.sched-cal-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  flex-shrink: 0;
+  display: inline-block;
+}
+.sched-cal-dot.big {
+  width: 14px;
+  height: 14px;
+}
+.sched-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+}
+.sched-cal-status {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.sched-cal-status.error {
+  color: var(--danger);
+}
+.sched-cal-actions {
+  display: flex;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+.sched-row-cal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-top: 0.2rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: white;
+  width: fit-content;
+}
+.sched-row-cal .sched-cal-dot {
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.8);
+}
+.sched-hidden-note {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  padding: 2rem 0;
+}
+.sched-cal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.sched-cal-list-item {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-input);
+  color: var(--text-secondary);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.sched-cal-list-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sched-cal-list-name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.sched-cal-list-sub {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sched-cal-list-sub.error {
+  color: var(--danger);
+}
+.sched-danger {
+  color: var(--danger) !important;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.modal-head .btn-ghost {
+  padding: 0.4rem;
+}
+.sched-empty .btn {
+  margin-top: 0.75rem;
+}

@@ -2,14 +2,31 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { supabaseAdmin } from '../_lib/supabase-admin.js';
 import { fetchGcalBlocksForDate } from '../_lib/gcal.js';
 
+interface FeedRow {
+  id: string;
+  name: string;
+  ical_url: string;
+}
+
+export interface FeedSyncResult {
+  calendar_id: string;
+  name: string;
+  added: number;
+  updated: number;
+  removed: number;
+  event_count: number;
+  error: string | null;
+}
+
 /**
  * POST /api/gcal/sync
- * Body: { date: "YYYY-MM-DD", timezone: "America/Los_Angeles", ical_url?: string }
+ * Body: { date: "YYYY-MM-DD", timezone: "America/Los_Angeles", calendar_id?: string }
  *
- * If ical_url is provided, saves it to the user's gcal_connections row first
- * (upsert). Then fetches the feed, expands events overlapping `date` in the
- * given timezone, and upserts them into time_blocks with source='gcal'.
- * The (user_id, source, external_id) unique index keeps re-syncs idempotent.
+ * Syncs every calendar feed the user has (or just `calendar_id`) for one day:
+ * fetches each iCal feed, expands events overlapping `date` in `timezone`, and
+ * diffs them into time_blocks (source='gcal', calendar_id=<feed>). A feed that
+ * fails to fetch keeps its existing blocks and records last_error; the others
+ * still sync.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
@@ -22,136 +39,105 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   );
   if (authError || !user) return res.status(401).json({ error: 'Invalid token' });
 
-  const { date, timezone, ical_url } = (req.body ?? {}) as {
-    date?: string; timezone?: string; ical_url?: string;
+  const { date, timezone, calendar_id } = (req.body ?? {}) as {
+    date?: string; timezone?: string; calendar_id?: string;
   };
   if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return res.status(400).json({ error: 'date (YYYY-MM-DD) required' });
   }
   const tz = timezone || 'UTC';
 
-  // If a new URL was provided, save it and use it.
-  let urlToUse = ical_url;
-  if (ical_url) {
-    if (!/^https?:\/\//i.test(ical_url)) {
-      return res.status(400).json({ error: 'ical_url must be an http(s) URL' });
-    }
-    const { error: saveErr } = await supabaseAdmin
-      .from('gcal_connections')
-      .upsert({ user_id: user.id, ical_url, last_error: null }, { onConflict: 'user_id' });
-    if (saveErr) return res.status(500).json({ error: `Failed to save URL: ${saveErr.message}` });
-  } else {
-    const { data: conn, error: connErr } = await supabaseAdmin
-      .from('gcal_connections')
-      .select('ical_url')
-      .eq('user_id', user.id)
-      .maybeSingle();
-    if (connErr) return res.status(500).json({ error: connErr.message });
-    if (!conn) return res.status(400).json({ error: 'No calendar connected' });
-    urlToUse = conn.ical_url;
-  }
+  let query = supabaseAdmin
+    .from('calendar_feeds')
+    .select('id, name, ical_url')
+    .eq('user_id', user.id);
+  if (calendar_id) query = query.eq('id', calendar_id);
+  const { data: feeds, error: feedsErr } = await query;
+  if (feedsErr) return res.status(500).json({ error: feedsErr.message });
+  if (!feeds || feeds.length === 0) return res.status(200).json({ calendars: [] });
+
+  const calendars = await Promise.all(
+    (feeds as FeedRow[]).map((feed) => syncFeed(user.id, feed, date, tz)),
+  );
+  return res.status(200).json({ calendars });
+}
+
+async function syncFeed(userId: string, feed: FeedRow, date: string, tz: string): Promise<FeedSyncResult> {
+  const result: FeedSyncResult = {
+    calendar_id: feed.id, name: feed.name, added: 0, updated: 0, removed: 0, event_count: 0, error: null,
+  };
+  const fail = async (msg: string) => {
+    result.error = msg;
+    await supabaseAdmin.from('calendar_feeds').update({ last_error: msg }).eq('id', feed.id);
+    return result;
+  };
+
+  if (!/^https?:\/\//i.test(feed.ical_url)) return fail('Calendar address must start with https://');
 
   let events;
   try {
-    events = await fetchGcalBlocksForDate(urlToUse!, date, tz);
+    events = await fetchGcalBlocksForDate(feed.ical_url, date, tz);
   } catch (err) {
-    const msg = (err as Error).message || 'iCal fetch failed';
-    await supabaseAdmin
-      .from('gcal_connections')
-      .update({ last_error: msg })
-      .eq('user_id', user.id);
-    return res.status(502).json({ error: `Calendar fetch failed: ${msg}` });
+    return fail(`Couldn't read calendar: ${(err as Error).message || 'fetch failed'}`);
   }
+  result.event_count = events.length;
 
-  // Diff strategy: read existing gcal blocks for the day, then insert new ones,
-  // update changed ones (title/start/end), and delete ones no longer in the
-  // calendar. We avoid PostgREST upsert here because the (user_id, source,
-  // external_id) uniqueness is enforced by a partial index, which doesn't
-  // pair cleanly with .upsert(onConflict).
+  // Prefix ids with the feed so the same meeting on Work and Personal can't collide.
+  const extId = (id: string) => `${feed.id}::${id}`;
+
   const { data: existing, error: exErr } = await supabaseAdmin
     .from('time_blocks')
     .select('id, external_id, title, start_time, end_time')
-    .eq('user_id', user.id)
+    .eq('user_id', userId)
     .eq('block_date', date)
-    .eq('source', 'gcal');
-  if (exErr) return res.status(500).json({ error: exErr.message });
+    .eq('calendar_id', feed.id);
+  if (exErr) return fail(exErr.message);
 
-  const existingByExtId = new Map<string, typeof existing[number]>();
-  for (const row of existing ?? []) {
-    if (row.external_id) existingByExtId.set(row.external_id, row);
-  }
-
+  const existingByExtId = new Map((existing ?? []).filter((r) => r.external_id).map((r) => [r.external_id as string, r]));
   const toInsert: Array<Record<string, unknown>> = [];
-  const toUpdate: Array<{ id: string; patch: Record<string, unknown> }> = [];
 
   for (const ev of events) {
-    const existingRow = existingByExtId.get(ev.external_id);
+    const id = extId(ev.external_id);
+    const row = existingByExtId.get(id);
     const category_name = ev.title.trim().toLowerCase();
-    if (!existingRow) {
+    if (!row) {
       toInsert.push({
-        user_id: user.id,
+        user_id: userId,
         block_date: date,
         start_time: ev.start_time,
         end_time: ev.end_time,
         title: ev.title,
         category_name,
         source: 'gcal',
-        external_id: ev.external_id,
+        external_id: id,
+        calendar_id: feed.id,
       });
-    } else if (
-      existingRow.title !== ev.title ||
-      existingRow.start_time !== ev.start_time ||
-      existingRow.end_time !== ev.end_time
-    ) {
-      toUpdate.push({
-        id: existingRow.id,
-        patch: {
-          title: ev.title,
-          start_time: ev.start_time,
-          end_time: ev.end_time,
-          category_name,
-        },
-      });
+    } else if (row.title !== ev.title || row.start_time !== ev.start_time || row.end_time !== ev.end_time) {
+      await supabaseAdmin
+        .from('time_blocks')
+        .update({ title: ev.title, start_time: ev.start_time, end_time: ev.end_time, category_name })
+        .eq('id', row.id);
+      result.updated++;
     }
   }
 
   if (toInsert.length > 0) {
     const { error } = await supabaseAdmin.from('time_blocks').insert(toInsert);
-    if (error) {
-      await supabaseAdmin
-        .from('gcal_connections')
-        .update({ last_error: error.message })
-        .eq('user_id', user.id);
-      return res.status(500).json({ error: `DB insert failed: ${error.message}` });
-    }
+    if (error) return fail(`Saving events failed: ${error.message}`);
+    result.added = toInsert.length;
   }
 
-  for (const u of toUpdate) {
-    // Small loops in serverless; a stored proc would be nicer at scale, but
-    // per-user per-day the event count is tiny.
-    await supabaseAdmin.from('time_blocks').update(u.patch).eq('id', u.id);
-  }
-
-  // Also remove gcal blocks for this date whose external_id is NOT in the
-  // new set — so events deleted in Google disappear here too.
-  const keepIds = new Set(events.map((e) => e.external_id));
-  const stale = (existing ?? []).filter((r) => r.external_id && !keepIds.has(r.external_id));
+  // Events deleted in Google disappear here too.
+  const keep = new Set(events.map((e) => extId(e.external_id)));
+  const stale = (existing ?? []).filter((r) => r.external_id && !keep.has(r.external_id));
   if (stale.length > 0) {
-    await supabaseAdmin
-      .from('time_blocks')
-      .delete()
-      .in('id', stale.map((r) => r.id));
+    await supabaseAdmin.from('time_blocks').delete().in('id', stale.map((r) => r.id));
+    result.removed = stale.length;
   }
 
   await supabaseAdmin
-    .from('gcal_connections')
+    .from('calendar_feeds')
     .update({ last_synced_at: new Date().toISOString(), last_error: null })
-    .eq('user_id', user.id);
-
-  return res.status(200).json({
-    added: toInsert.length,
-    updated: toUpdate.length,
-    removed: stale.length,
-    event_count: events.length,
-  });
+    .eq('id', feed.id);
+  return result;
 }

@@ -1,16 +1,16 @@
-import { useState } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Trash2, Palette, Circle,
   Dumbbell, Brain, Phone, Utensils, Moon, BookOpen, Footprints, Coffee, Mail, NotebookPen,
-  CalendarSync, RefreshCw, Link2, Link2Off, AlertTriangle,
+  CalendarSync, RefreshCw, AlertTriangle, Pencil, Eye, EyeOff,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTimeBlocks, iconForTitle } from '../hooks/useTimeBlocks';
-import { useGcalConnection } from '../hooks/useGcalConnection';
+import { useCalendarFeeds } from '../hooks/useCalendarFeeds';
 import { AppHeader } from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
-import type { TimeBlockWithCategory, BlockCategory, GcalConnection } from '../types/database';
+import type { TimeBlockWithCategory, BlockCategory, CalendarFeed } from '../types/database';
 import { addDays, format, formatDistanceToNow, isSameDay } from 'date-fns';
 
 // Map the icon-name strings we persist to actual lucide components.
@@ -28,6 +28,19 @@ const COLOR_CHOICES: string[] = [
   '#ec4899', '#14b8a6', '#eab308', '#ef4444',
   '#8b5cf6', '#06b6d4', '#f59e0b', '#64748b',
 ];
+
+// Calendar colors: distinct from each other so Work vs Personal is obvious at a glance.
+const CAL_COLORS = ['#3b82f6', '#22c55e', '#f97316', '#a855f7', '#ec4899', '#14b8a6', '#eab308', '#ef4444'];
+const MINE = 'mine'; // filter key for blocks you created yourself
+const HIDDEN_KEY = 'scheduleHiddenCalendars';
+
+function loadHidden(): Set<string> {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) || '[]'));
+  } catch {
+    return new Set();
+  }
+}
 
 // YYYY-MM-DD in local time
 function ymd(d: Date): string {
@@ -71,19 +84,25 @@ export default function SchedulePage() {
     createBlock, updateBlock, deleteBlock, toggleComplete, updateCategory,
     refetch,
   } = useTimeBlocks(user?.id, dateStr);
-  const gcal = useGcalConnection(user?.id);
+  const cal = useCalendarFeeds(user?.id);
 
   const [showAdd, setShowAdd] = useState(false);
   const [editingBlock, setEditingBlock] = useState<TimeBlockWithCategory | null>(null);
   const [editingCategory, setEditingCategory] = useState<BlockCategory | null>(null);
-  const [showGcalModal, setShowGcalModal] = useState(false);
+  const [showCalendars, setShowCalendars] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [hidden, setHidden] = useState<Set<string>>(loadHidden);
   // Track the id of a block that was JUST completed so we can show the reward burst.
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
-  const doneCount = blocks.filter((b) => b.completed_at).length;
-  const totalCount = blocks.length;
+  // Which calendar a block belongs to ('mine' = blocks you added yourself).
+  const sourceKey = (b: TimeBlockWithCategory) => b.calendar_id ?? MINE;
+  const feedById = new Map(cal.feeds.map((f) => [f.id, f]));
+  const visibleBlocks = blocks.filter((b) => !hidden.has(sourceKey(b)));
+
+  const doneCount = visibleBlocks.filter((b) => b.completed_at).length;
+  const totalCount = visibleBlocks.length;
   const isToday = isSameDay(anchorDate, new Date());
 
   const handleToggle = (block: TimeBlockWithCategory) => {
@@ -95,25 +114,60 @@ export default function SchedulePage() {
     }
   };
 
-  const handleSync = async (icalUrl?: string) => {
+  const toggleHidden = (key: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      localStorage.setItem(HIDDEN_KEY, JSON.stringify([...next]));
+      return next;
+    });
+  };
+
+  // ---- Keep calendars in sync without a button press ----
+  // Syncs the day you're looking at when you open Schedule, change day, or come
+  // back to the app. Each day is re-synced at most once a minute.
+  const lastSynced = useRef<Record<string, number>>({});
+  const runSync = useCallback(async (date: string, opts: { force?: boolean; quiet?: boolean } = {}) => {
+    if (cal.feeds.length === 0) return;
+    if (!opts.force && Date.now() - (lastSynced.current[date] ?? 0) < 60_000) return;
+    lastSynced.current[date] = Date.now();
     setSyncing(true);
-    setSyncMessage(null);
+    if (!opts.quiet) setSyncMessage(null);
     try {
-      const result = await gcal.sync(dateStr, icalUrl);
-      const parts = [];
-      if (result.added) parts.push(`+${result.added} new`);
-      if (result.updated) parts.push(`${result.updated} updated`);
-      if (result.removed) parts.push(`-${result.removed} removed`);
-      setSyncMessage(parts.length ? parts.join(' · ') : `${result.event_count} events, nothing changed`);
-      await refetch();
-      setShowGcalModal(false);
+      const results = await cal.sync(date);
+      const failed = results.filter((r) => r.error);
+      const changed = results.reduce((n, r) => n + r.added + r.updated + r.removed, 0);
+      if (changed > 0) await refetch();
+      if (!opts.quiet || failed.length) {
+        setSyncMessage(
+          failed.length
+            ? `${failed.map((f) => f.name).join(', ')} couldn't sync`
+            : changed > 0 ? `Updated ${changed} event${changed === 1 ? '' : 's'}` : 'Up to date',
+        );
+        window.setTimeout(() => setSyncMessage(null), 4000);
+      }
     } catch (err) {
       setSyncMessage((err as Error).message);
+      window.setTimeout(() => setSyncMessage(null), 4000);
     } finally {
       setSyncing(false);
-      window.setTimeout(() => setSyncMessage(null), 4000);
     }
-  };
+  }, [cal, refetch]);
+
+  const feedCount = cal.feeds.length;
+  useEffect(() => {
+    if (feedCount > 0) void runSync(dateStr, { quiet: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateStr, feedCount]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void runSync(dateStr, { quiet: true });
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [dateStr, runSync]);
 
   return (
     <div className="page">
@@ -162,30 +216,32 @@ export default function SchedulePage() {
         </div>
       </div>
 
-      <GcalConnectCard
-        connection={gcal.connection}
-        loading={gcal.loading}
+      <CalendarBar
+        feeds={cal.feeds}
+        loading={cal.loading}
+        hidden={hidden}
         syncing={syncing}
         syncMessage={syncMessage}
-        onConnect={() => setShowGcalModal(true)}
-        onSync={() => handleSync()}
-        onDisconnect={async () => {
-          await gcal.disconnect();
-          setSyncMessage('Disconnected');
-          window.setTimeout(() => setSyncMessage(null), 3000);
-        }}
+        onToggle={toggleHidden}
+        onSync={() => runSync(dateStr, { force: true })}
+        onManage={() => setShowCalendars(true)}
       />
 
       {loading ? (
         <LoadingSpinner message="Loading schedule..." />
-      ) : blocks.length === 0 ? (
-        <EmptyState onAdd={() => setShowAdd(true)} />
+      ) : visibleBlocks.length === 0 ? (
+        blocks.length > 0 ? (
+          <p className="sched-hidden-note">All of today's blocks are hidden by your calendar filters.</p>
+        ) : (
+          <EmptyState onAdd={() => setShowAdd(true)} />
+        )
       ) : (
         <div className="sched-timeline">
-          {blocks.map((block) => (
+          {visibleBlocks.map((block) => (
             <TimeBlockRow
               key={block.id}
               block={block}
+              calendar={block.calendar_id ? feedById.get(block.calendar_id) ?? null : null}
               celebrating={celebratingId === block.id}
               onToggle={() => handleToggle(block)}
               onEditBlock={() => setEditingBlock(block)}
@@ -238,13 +294,29 @@ export default function SchedulePage() {
         />
       )}
 
-      {showGcalModal && (
-        <GcalConnectModal
-          initialUrl={gcal.connection?.ical_url ?? ''}
-          syncing={syncing}
-          errorMessage={syncMessage && !syncing ? syncMessage : null}
-          onClose={() => setShowGcalModal(false)}
-          onSave={(url) => handleSync(url)}
+      {showCalendars && (
+        <CalendarsModal
+          feeds={cal.feeds}
+          onClose={() => setShowCalendars(false)}
+          onAdd={async (values) => {
+            const feed = await cal.addFeed(values);
+            const [result] = await cal.sync(dateStr, feed.id);
+            await refetch();
+            return result?.error ?? null;
+          }}
+          onUpdate={async (id, patch) => {
+            await cal.updateFeed(id, patch);
+            if (patch.ical_url) {
+              const [result] = await cal.sync(dateStr, id);
+              await refetch();
+              return result?.error ?? null;
+            }
+            return null;
+          }}
+          onRemove={async (id) => {
+            await cal.removeFeed(id);
+            await refetch();
+          }}
         />
       )}
     </div>
@@ -256,18 +328,22 @@ export default function SchedulePage() {
 // ============================================
 function TimeBlockRow({
   block,
+  calendar,
   celebrating,
   onToggle,
   onEditBlock,
   onEditCategory,
 }: {
   block: TimeBlockWithCategory;
+  calendar: CalendarFeed | null;
   celebrating: boolean;
   onToggle: () => void;
   onEditBlock: () => void;
   onEditCategory: () => void;
 }) {
-  const color = block.category?.color ?? '#3b82f6';
+  // Synced events take their calendar's color (Work vs Personal at a glance);
+  // blocks you add keep their category color.
+  const color = calendar?.color ?? block.category?.color ?? '#3b82f6';
   const iconName = block.category?.icon ?? iconForTitle(block.title);
   const Icon = ICON_MAP[iconName] ?? Circle;
   const isDone = !!block.completed_at;
@@ -302,7 +378,12 @@ function TimeBlockRow({
         </button>
         <div className="sched-row-body">
           <div className="sched-row-title">{block.title}</div>
-          {block.category && (
+          {calendar ? (
+            <div className="sched-row-cal">
+              <span className="sched-cal-dot" style={{ background: calendar.color }} />
+              {calendar.name}
+            </div>
+          ) : block.category && (
             <div className="sched-row-cat">{block.category.name}</div>
           )}
         </div>
@@ -332,7 +413,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
       </div>
       <h3>No blocks for this day</h3>
       <p>Add a time block for what you're planning to do.</p>
-      <button className="btn-primary" onClick={onAdd}>
+      <button className="btn btn-primary" onClick={onAdd}>
         <Plus size={18} /> Add block
       </button>
     </div>
@@ -417,7 +498,7 @@ function BlockModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>{initial ? 'Edit block' : 'New block'}</h3>
-          <button className="btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button>
+          <button className="btn btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
         <div className="modal-body">
           <label className="form-label">
@@ -471,8 +552,8 @@ function BlockModal({
             </button>
           ) : <span />}
           <div className="modal-foot-right">
-            <button className="btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-            <button className="btn-primary" onClick={handleSave} disabled={!canSave || saving}>
+            <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={!canSave || saving}>
               {saving ? 'Saving...' : initial ? 'Save' : 'Add'}
             </button>
           </div>
@@ -512,7 +593,7 @@ function CategoryModal({
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h3>Edit "{category.name}"</h3>
-          <button className="btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button>
+          <button className="btn btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
         <div className="modal-body">
           <div className="sched-cat-preview" style={{ background: `linear-gradient(135deg, ${color}, ${color}dd)` }}>
@@ -556,8 +637,8 @@ function CategoryModal({
         <div className="modal-foot">
           <Palette size={14} color="var(--text-muted)" />
           <div className="modal-foot-right">
-            <button className="btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
-            <button className="btn-primary" onClick={handleSave} disabled={saving}>
+            <button className="btn btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
               {saving ? 'Saving...' : 'Save'}
             </button>
           </div>
@@ -568,142 +649,282 @@ function CategoryModal({
 }
 
 // ============================================
-// GcalConnectCard — inline banner shown above the timeline
+// CalendarBar — one chip per calendar (tap to show/hide) + sync + manage
 // ============================================
-function GcalConnectCard({
-  connection,
+function CalendarBar({
+  feeds,
   loading,
+  hidden,
   syncing,
   syncMessage,
-  onConnect,
+  onToggle,
   onSync,
-  onDisconnect,
+  onManage,
 }: {
-  connection: GcalConnection | null;
+  feeds: CalendarFeed[];
   loading: boolean;
+  hidden: Set<string>;
   syncing: boolean;
   syncMessage: string | null;
-  onConnect: () => void;
+  onToggle: (key: string) => void;
   onSync: () => void;
-  onDisconnect: () => void;
+  onManage: () => void;
 }) {
   if (loading) return null;
 
-  if (!connection) {
+  if (feeds.length === 0) {
     return (
-      <button className="sched-gcal-card sched-gcal-connect" onClick={onConnect}>
+      <button className="sched-gcal-card sched-gcal-connect" onClick={onManage}>
         <CalendarSync size={18} />
         <div className="sched-gcal-text">
-          <div className="sched-gcal-title">Connect Google Calendar</div>
-          <div className="sched-gcal-sub">Pull events for the day into your schedule</div>
+          <div className="sched-gcal-title">Connect Google Calendars</div>
+          <div className="sched-gcal-sub">Add your work and personal calendars, they stay in sync</div>
         </div>
-        <Link2 size={16} />
+        <Plus size={16} />
       </button>
     );
   }
 
-  const lastSyncLabel = connection.last_synced_at
-    ? `Synced ${formatDistanceToNow(new Date(connection.last_synced_at), { addSuffix: true })}`
-    : 'Not synced yet';
+  const errored = feeds.filter((f) => f.last_error);
+  const lastSync = feeds
+    .map((f) => f.last_synced_at)
+    .filter((t): t is string => !!t)
+    .sort()
+    .pop();
+  const status = syncMessage
+    ?? (errored.length
+      ? `${errored.map((f) => f.name).join(', ')}: ${errored[0].last_error}`
+      : lastSync
+        ? `Synced ${formatDistanceToNow(new Date(lastSync), { addSuffix: true })}`
+        : 'Not synced yet');
+
+  const chip = (key: string, label: string, color: string, error?: boolean) => {
+    const off = hidden.has(key);
+    return (
+      <button
+        key={key}
+        className={`sched-cal-chip ${off ? 'off' : ''}`}
+        onClick={() => onToggle(key)}
+        title={off ? `Show ${label}` : `Hide ${label}`}
+      >
+        <span className="sched-cal-dot" style={{ background: off ? 'transparent' : color, borderColor: color }} />
+        {label}
+        {error && <AlertTriangle size={12} className="sched-cal-chip-warn" />}
+        {off ? <EyeOff size={12} /> : <Eye size={12} className="sched-cal-chip-eye" />}
+      </button>
+    );
+  };
 
   return (
-    <div className={`sched-gcal-card sched-gcal-connected ${connection.last_error ? 'has-error' : ''}`}>
-      <CalendarSync size={18} />
-      <div className="sched-gcal-text">
-        <div className="sched-gcal-title">Google Calendar</div>
-        <div className="sched-gcal-sub">
-          {connection.last_error ? (
-            <span className="sched-gcal-error">
-              <AlertTriangle size={12} /> {connection.last_error}
-            </span>
-          ) : syncMessage ? (
-            <span className="sched-gcal-flash">{syncMessage}</span>
-          ) : (
-            lastSyncLabel
-          )}
+    <div className={`sched-cal-bar ${errored.length ? 'has-error' : ''}`}>
+      <div className="sched-cal-chips">
+        {feeds.map((f) => chip(f.id, f.name, f.color, !!f.last_error))}
+        {chip(MINE, 'My blocks', '#94a3b8')}
+      </div>
+      <div className="sched-cal-foot">
+        <span className={`sched-cal-status ${errored.length && !syncMessage ? 'error' : ''}`}>{status}</span>
+        <div className="sched-cal-actions">
+          <button className="sched-gcal-btn" onClick={onSync} disabled={syncing} aria-label="Sync now" title="Sync now">
+            <RefreshCw size={16} className={syncing ? 'sched-spin' : ''} />
+          </button>
+          <button className="sched-gcal-btn" onClick={onManage} aria-label="Manage calendars" title="Manage calendars">
+            <Pencil size={15} />
+          </button>
         </div>
       </div>
-      <button
-        className="sched-gcal-btn"
-        onClick={onSync}
-        disabled={syncing}
-        aria-label="Sync now"
-        title="Sync now"
-      >
-        <RefreshCw size={16} className={syncing ? 'sched-spin' : ''} />
-      </button>
-      <button
-        className="sched-gcal-btn"
-        onClick={onDisconnect}
-        disabled={syncing}
-        aria-label="Disconnect"
-        title="Disconnect"
-      >
-        <Link2Off size={16} />
-      </button>
     </div>
   );
 }
 
 // ============================================
-// GcalConnectModal — paste your iCal URL
+// CalendarsModal — add / rename / recolor / remove calendars
 // ============================================
-function GcalConnectModal({
-  initialUrl,
-  syncing,
-  errorMessage,
+type FeedForm = { name: string; color: string; ical_url: string };
+
+function CalendarsModal({
+  feeds,
   onClose,
-  onSave,
+  onAdd,
+  onUpdate,
+  onRemove,
 }: {
-  initialUrl: string;
-  syncing: boolean;
-  errorMessage: string | null;
+  feeds: CalendarFeed[];
   onClose: () => void;
-  onSave: (url: string) => void;
+  onAdd: (values: FeedForm) => Promise<string | null>;
+  onUpdate: (id: string, patch: Partial<FeedForm>) => Promise<string | null>;
+  onRemove: (id: string) => Promise<void>;
 }) {
-  const [url, setUrl] = useState(initialUrl);
-  const canSave = url.trim().startsWith('https://') && !syncing;
+  // null = list view; 'new' = add form; otherwise the feed being edited
+  const [editing, setEditing] = useState<CalendarFeed | 'new' | null>(feeds.length === 0 ? 'new' : null);
+  const [form, setForm] = useState<FeedForm>({ name: feeds.length === 0 ? 'Work' : '', color: CAL_COLORS[0], ical_url: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const openNew = () => {
+    const used = new Set(feeds.map((f) => f.color));
+    setForm({
+      name: feeds.length === 0 ? 'Work' : feeds.length === 1 ? 'Personal' : '',
+      color: CAL_COLORS.find((c) => !used.has(c)) ?? CAL_COLORS[0],
+      ical_url: '',
+    });
+    setError(null);
+    setEditing('new');
+  };
+  const openEdit = (f: CalendarFeed) => {
+    setForm({ name: f.name, color: f.color, ical_url: f.ical_url });
+    setError(null);
+    setEditing(f);
+  };
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const values = { name: form.name.trim(), color: form.color, ical_url: form.ical_url.trim() };
+      let syncError: string | null;
+      if (editing === 'new') {
+        syncError = await onAdd(values);
+      } else if (editing) {
+        const patch: Partial<FeedForm> = { name: values.name, color: values.color };
+        if (values.ical_url !== editing.ical_url) patch.ical_url = values.ical_url;
+        syncError = await onUpdate(editing.id, patch);
+      } else {
+        syncError = null;
+      }
+      if (syncError) {
+        setError(`Saved, but it couldn't sync: ${syncError}. Double-check the address.`);
+        setEditing(null);
+      } else {
+        setEditing(null);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (f: CalendarFeed) => {
+    if (!window.confirm(`Remove "${f.name}"? Its events will disappear from your schedule (nothing changes in Google).`)) return;
+    setBusy(true);
+    try {
+      await onRemove(f.id);
+      setEditing(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canSave = form.name.trim().length > 0 && /^https:\/\//.test(form.ical_url.trim()) && !busy;
 
   return (
-    <div className="modal-backdrop" onClick={syncing ? undefined : onClose}>
+    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>Connect Google Calendar</h3>
-          <button className="btn-ghost" onClick={onClose} aria-label="Close" disabled={syncing}>
+          <h3>{editing === null ? 'Calendars' : editing === 'new' ? 'Add calendar' : `Edit ${editing.name}`}</h3>
+          <button className="btn btn-ghost" onClick={onClose} aria-label="Close" disabled={busy}>
             <X size={16} />
           </button>
         </div>
-        <div className="modal-body">
-          <p className="sched-gcal-help">
-            In Google Calendar: <strong>Settings → your calendar → "Secret address in
-            iCal format"</strong>. Copy that URL and paste it below. It's private to
-            you — treat it like a password.
-          </p>
-          <label className="form-label">
-            iCal URL
-            <input
-              className="input"
-              placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              autoFocus
-            />
-          </label>
-          {errorMessage && (
-            <div className="sched-gcal-error-box">
-              <AlertTriangle size={14} /> {errorMessage}
+
+        {editing === null ? (
+          <>
+            <div className="modal-body">
+              <div className="sched-cal-list">
+                {feeds.map((f) => (
+                  <button key={f.id} className="sched-cal-list-item" onClick={() => openEdit(f)}>
+                    <span className="sched-cal-dot big" style={{ background: f.color }} />
+                    <span className="sched-cal-list-text">
+                      <span className="sched-cal-list-name">{f.name}</span>
+                      <span className={`sched-cal-list-sub ${f.last_error ? 'error' : ''}`}>
+                        {f.last_error
+                          ? f.last_error
+                          : f.last_synced_at
+                            ? `Synced ${formatDistanceToNow(new Date(f.last_synced_at), { addSuffix: true })}`
+                            : 'Not synced yet'}
+                      </span>
+                    </span>
+                    <Pencil size={14} />
+                  </button>
+                ))}
+              </div>
+              {error && <div className="sched-gcal-error-box"><AlertTriangle size={14} /> {error}</div>}
             </div>
-          )}
-        </div>
-        <div className="modal-foot">
-          <span />
-          <div className="modal-foot-right">
-            <button className="btn-ghost" onClick={onClose} disabled={syncing}>Cancel</button>
-            <button className="btn-primary" onClick={() => onSave(url.trim())} disabled={!canSave}>
-              {syncing ? 'Syncing...' : 'Save & sync'}
-            </button>
-          </div>
-        </div>
+            <div className="modal-foot">
+              <span />
+              <div className="modal-foot-right">
+                <button className="btn btn-ghost" onClick={onClose}>Done</button>
+                <button className="btn btn-primary" onClick={openNew}><Plus size={16} /> Add calendar</button>
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="modal-body">
+              <label className="form-label">
+                Name
+                <input
+                  className="input"
+                  placeholder="Work"
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                  autoFocus
+                />
+              </label>
+              <div className="form-label">
+                Color
+                <div className="sched-swatches">
+                  {CAL_COLORS.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      className={`sched-swatch ${form.color === c ? 'is-selected' : ''}`}
+                      style={{ background: c }}
+                      onClick={() => setForm({ ...form, color: c })}
+                      aria-label={c}
+                    />
+                  ))}
+                </div>
+              </div>
+              <label className="form-label">
+                Secret iCal address
+                <input
+                  className="input"
+                  placeholder="https://calendar.google.com/calendar/ical/.../basic.ics"
+                  value={form.ical_url}
+                  onChange={(e) => setForm({ ...form, ical_url: e.target.value })}
+                />
+              </label>
+              <p className="sched-gcal-help">
+                In Google Calendar on a computer: <strong>Settings → click the calendar under
+                "Settings for my calendars" → Integrate calendar → Secret address in iCal format</strong>.
+                Do this once per Google account (work and personal). Treat the address like a password.
+              </p>
+              {error && <div className="sched-gcal-error-box"><AlertTriangle size={14} /> {error}</div>}
+            </div>
+            <div className="modal-foot">
+              {editing !== 'new' ? (
+                <button className="btn btn-ghost sched-danger" onClick={() => remove(editing)} disabled={busy}>
+                  <Trash2 size={16} /> Remove
+                </button>
+              ) : <span />}
+              <div className="modal-foot-right">
+                <button
+                  className="btn btn-ghost"
+                  onClick={() => (feeds.length ? setEditing(null) : onClose())}
+                  disabled={busy}
+                >
+                  Cancel
+                </button>
+                <button className="btn btn-primary" onClick={save} disabled={!canSave}>
+                  {busy ? 'Syncing...' : editing === 'new' ? 'Add & sync' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

@@ -54,12 +54,9 @@ export async function fetchGcalBlocksForDate(
         const e = override ? new Date(override.end) : new Date(inst.getTime() + duration);
         const title = (override?.summary ?? ev.summary ?? '').toString().trim();
         if (!title) continue;
-        results.push({
-          external_id: `${ev.uid}::${inst.toISOString()}`,
-          title,
-          start_time: hhmmssInTimezone(s, timezone),
-          end_time: hhmmssInTimezone(e, timezone),
-        });
+        const block = clampToDay(s, e, dayStart, dayEnd, timezone);
+        if (!block) continue;
+        results.push({ external_id: `${ev.uid}::${inst.toISOString()}`, title, ...block });
       }
     } else {
       // Single event — include if it overlaps the day window.
@@ -68,12 +65,9 @@ export async function fetchGcalBlocksForDate(
       if (e <= dayStart || s >= dayEnd) continue;
       const title = (ev.summary ?? '').toString().trim();
       if (!title) continue;
-      results.push({
-        external_id: String(ev.uid),
-        title,
-        start_time: hhmmssInTimezone(s, timezone),
-        end_time: hhmmssInTimezone(e, timezone),
-      });
+      const block = clampToDay(s, e, dayStart, dayEnd, timezone);
+      if (!block) continue;
+      results.push({ external_id: String(ev.uid), title, ...block });
     }
   }
 
@@ -82,6 +76,16 @@ export async function fetchGcalBlocksForDate(
   const byId = new Map<string, GcalEventBlock>();
   for (const r of results) byId.set(r.external_id, r);
   return [...byId.values()].sort((a, b) => a.start_time.localeCompare(b.start_time));
+}
+
+// Events that cross midnight are cut to this day's portion (00:00 to 23:59:59)
+// so every block has start < end. Returns null for zero-length leftovers.
+function clampToDay(
+  s: Date, e: Date, dayStart: Date, dayEnd: Date, timezone: string,
+): { start_time: string; end_time: string } | null {
+  const start_time = s < dayStart ? '00:00:00' : hhmmssInTimezone(s, timezone);
+  const end_time = e >= dayEnd ? '23:59:59' : hhmmssInTimezone(e, timezone);
+  return end_time > start_time ? { start_time, end_time } : null;
 }
 
 // Format a Date as HH:MM:SS wall-clock time in the given IANA timezone.
