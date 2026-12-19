@@ -88,8 +88,20 @@ export default function SchedulePage() {
   // Clock tick so the now-line moves and "today" rolls over at the day-start hour.
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => setClock(Date.now()), 30_000);
-    return () => window.clearInterval(id);
+    // Browsers pause timers while the tab/app is in the background or the
+    // computer sleeps, so also refresh the moment the page is visible again.
+    const tick = () => setClock(Date.now());
+    const id = window.setInterval(tick, 30_000);
+    const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', tick);
+    window.addEventListener('pageshow', tick);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', tick);
+      window.removeEventListener('pageshow', tick);
+    };
   }, []);
   const today = scheduleToday(settings, new Date(clock));
   const [dateStr, setDateStr] = useState(today);
