@@ -15,7 +15,14 @@ export async function fetchGcalBlocksForDate(
   dateStr: string,
   timezone: string,
 ): Promise<GcalEventBlock[]> {
-  const data = await ical.async.fromURL(url);
+  // Always ask for a fresh copy so edits in Google show up on the next sync
+  // instead of whatever an intermediate cache last saw.
+  const res = await fetch(url, {
+    cache: 'no-store',
+    headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache' },
+  });
+  if (!res.ok) throw new Error(`Calendar returned ${res.status}`);
+  const data = ical.parseICS(await res.text());
 
   // Day window in the user's timezone. We build UTC bounds by asking
   // Intl what "00:00 in <timezone>" on that date corresponds to in UTC.
@@ -27,6 +34,7 @@ export async function fetchGcalBlocksForDate(
   for (const key of Object.keys(data)) {
     const ev = data[key] as ical.VEvent;
     if (!ev || ev.type !== 'VEVENT') continue;
+    if (String(ev.status ?? '').toUpperCase() === 'CANCELLED') continue;
 
     // Skip all-day events — they don't map to a time block usefully.
     // node-ical marks these with `datetype === 'date'` on start.
@@ -34,29 +42,38 @@ export async function fetchGcalBlocksForDate(
     if (startProp?.dateOnly) continue;
 
     if (ev.rrule) {
-      // Expand recurrences into the day window; between() returns start dates.
-      const instances = ev.rrule.between(dayStart, dayEnd, true);
+      const duration = ev.end.getTime() - ev.start.getTime();
+      const DAY = 24 * 60 * 60 * 1000;
+      // Look a day either side so a single occurrence that was dragged onto
+      // (or off) this day in Google is still found and placed correctly.
+      const instances = ev.rrule.between(
+        new Date(dayStart.getTime() - DAY - Math.max(duration, 0)),
+        new Date(dayEnd.getTime() + DAY),
+        true,
+      );
       const excluded = new Set<string>();
-      // node-ical exposes exdate as a keyed object of Date instances.
       if (ev.exdate) {
         for (const k of Object.keys(ev.exdate)) {
           const d = ev.exdate[k];
-          if (d) excluded.add(d.toISOString());
+          if (d) excluded.add(new Date(d).toISOString());
         }
       }
-      const duration = ev.end.getTime() - ev.start.getTime();
       for (const inst of instances) {
-        if (excluded.has(inst.toISOString())) continue;
-        // Recurrence-instance overrides live under ev.recurrences keyed by date.
-        const overrideKey = inst.toISOString().slice(0, 10);
-        const override = ev.recurrences?.[overrideKey];
+        const iso = inst.toISOString();
+        if (excluded.has(iso)) continue;
+        // Edited single occurrences (moved, renamed) live in ev.recurrences,
+        // keyed by the exact original start time (and by date as a fallback).
+        const override = ev.recurrences?.[iso] ?? ev.recurrences?.[iso.slice(0, 10)];
+        const ovStatus = (override as { status?: string } | undefined)?.status;
+        if (ovStatus && ovStatus.toUpperCase() === 'CANCELLED') continue;
         const s = override ? new Date(override.start) : inst;
         const e = override ? new Date(override.end) : new Date(inst.getTime() + duration);
+        if (e <= dayStart || s >= dayEnd) continue;
         const title = (override?.summary ?? ev.summary ?? '').toString().trim();
         if (!title) continue;
         const block = clampToDay(s, e, dayStart, dayEnd, timezone);
         if (!block) continue;
-        results.push({ external_id: `${ev.uid}::${inst.toISOString()}`, title, ...block });
+        results.push({ external_id: `${ev.uid}::${iso}`, title, ...block });
       }
     } else {
       // Single event — include if it overlaps the day window.

@@ -32,10 +32,10 @@ export function useCalendarFeeds(userId: string | undefined) {
   useEffect(() => { fetchFeeds(); }, [fetchFeeds]);
 
   /** Sync every calendar (or one) for a day. Returns per-calendar results. */
-  const sync = useCallback(async (date: string, calendarId?: string) => {
+  const sync = useCallback(async (date: string, calendarId?: string, tz?: string) => {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) throw new Error('Not authenticated');
-    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const timezone = tz || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
     const res = await fetch('/api/gcal/sync', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },

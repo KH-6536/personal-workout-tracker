@@ -1,17 +1,24 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Trash2, Palette, Circle,
   Dumbbell, Brain, Phone, Utensils, Moon, BookOpen, Footprints, Coffee, Mail, NotebookPen,
-  CalendarSync, RefreshCw, AlertTriangle, Pencil, Eye, EyeOff,
+  CalendarSync, RefreshCw, AlertTriangle, Pencil, Eye, EyeOff, Settings2, LayoutGrid, CalendarRange,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTimeBlocks, iconForTitle } from '../hooks/useTimeBlocks';
 import { useCalendarFeeds } from '../hooks/useCalendarFeeds';
+import { useTasks } from '../hooks/useTasks';
 import { AppHeader } from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
-import type { TimeBlockWithCategory, BlockCategory, CalendarFeed } from '../types/database';
-import { addDays, format, formatDistanceToNow, isSameDay } from 'date-fns';
+import DayGrid from '../components/schedule/DayGrid';
+import { TaskPanel, TaskModal, LabelsModal, StatusButton } from '../components/schedule/Tasks';
+import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task } from '../types/database';
+import { format, formatDistanceToNow } from 'date-fns';
+import {
+  loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
+  toMinutes, toTime, fmtMinutes, tzShortName, type ScheduleSettings,
+} from '../lib/scheduleTime';
 
 // Map the icon-name strings we persist to actual lucide components.
 const ICON_MAP: Record<string, LucideIcon> = {
@@ -33,6 +40,8 @@ const COLOR_CHOICES: string[] = [
 const CAL_COLORS = ['#3b82f6', '#22c55e', '#f97316', '#a855f7', '#ec4899', '#14b8a6', '#eab308', '#ef4444'];
 const MINE = 'mine'; // filter key for blocks you created yourself
 const HIDDEN_KEY = 'scheduleHiddenCalendars';
+const DESK_VIEW_KEY = 'scheduleDeskView';
+const SYNC_EVERY_MS = 3 * 60_000;
 
 function loadHidden(): Set<string> {
   try {
@@ -42,28 +51,25 @@ function loadHidden(): Set<string> {
   }
 }
 
-// YYYY-MM-DD in local time
-function ymd(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+function useMediaQuery(query: string): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(query);
+      mq.addEventListener('change', cb);
+      return () => mq.removeEventListener('change', cb);
+    },
+    () => window.matchMedia(query).matches,
+  );
 }
 
 // "13:45:00" -> "1:45 PM"
 function fmtTime(t: string): string {
-  const [hh, mm] = t.split(':');
-  const h = Number(hh);
-  const period = h >= 12 ? 'PM' : 'AM';
-  const h12 = h % 12 === 0 ? 12 : h % 12;
-  return `${h12}:${mm} ${period}`;
+  return fmtMinutes(toMinutes(t));
 }
 
 // Duration in minutes between two HH:MM:SS strings.
 function durationMinutes(start: string, end: string): number {
-  const [sh, sm] = start.split(':').map(Number);
-  const [eh, em] = end.split(':').map(Number);
-  return (eh * 60 + em) - (sh * 60 + sm);
+  return toMinutes(end) - toMinutes(start);
 }
 
 function fmtDuration(mins: number): string {
@@ -76,8 +82,21 @@ function fmtDuration(mins: number): string {
 
 export default function SchedulePage() {
   const { user } = useAuth();
-  const [anchorDate, setAnchorDate] = useState(() => new Date());
-  const dateStr = ymd(anchorDate);
+  const isDesktop = useMediaQuery('(min-width: 1100px)');
+  const [settings, setSettings] = useState<ScheduleSettings>(loadScheduleSettings);
+
+  // Clock tick so the now-line moves and "today" rolls over at the day-start hour.
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setClock(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const today = scheduleToday(settings, new Date(clock));
+  const [dateStr, setDateStr] = useState(today);
+  const isToday = dateStr === today;
+  const nowZoned = zonedNow(settings.timezone, new Date(clock));
+  const nowMin = isToday && nowZoned.date === dateStr ? nowZoned.minutes : null;
+  const dayStartMin = toMinutes(settings.dayStart);
 
   const {
     blocks, categories, loading,
@@ -85,25 +104,43 @@ export default function SchedulePage() {
     refetch,
   } = useTimeBlocks(user?.id, dateStr);
   const cal = useCalendarFeeds(user?.id);
+  const tk = useTasks(user?.id);
 
   const [showAdd, setShowAdd] = useState(false);
   const [editingBlock, setEditingBlock] = useState<TimeBlockWithCategory | null>(null);
   const [editingCategory, setEditingCategory] = useState<BlockCategory | null>(null);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [showLabels, setShowLabels] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showCalendars, setShowCalendars] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(loadHidden);
+  const [deskView, setDeskView] = useState<'plan' | 'board'>(
+    () => (localStorage.getItem(DESK_VIEW_KEY) === 'board' ? 'board' : 'plan'),
+  );
+  const [mobileTab, setMobileTab] = useState<'timeline' | 'tasks'>('timeline');
   // Track the id of a block that was JUST completed so we can show the reward burst.
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
   // Which calendar a block belongs to ('mine' = blocks you added yourself).
   const sourceKey = (b: TimeBlockWithCategory) => b.calendar_id ?? MINE;
-  const feedById = new Map(cal.feeds.map((f) => [f.id, f]));
+  const feedById = useMemo(() => new Map(cal.feeds.map((f) => [f.id, f])), [cal.feeds]);
+  const labelsById = useMemo(() => new Map(tk.labels.map((l) => [l.id, l])), [tk.labels]);
   const visibleBlocks = blocks.filter((b) => !hidden.has(sourceKey(b)));
+  const plannedTasks = tk.tasks
+    .filter((t) => t.scheduled_date === dateStr && t.start_time)
+    .sort((a, b) => a.start_time!.localeCompare(b.start_time!));
 
-  const doneCount = visibleBlocks.filter((b) => b.completed_at).length;
-  const totalCount = visibleBlocks.length;
-  const isToday = isSameDay(anchorDate, new Date());
+  // The day runs from the day-start hour, but never hides something earlier.
+  const axisStart = Math.min(
+    dayStartMin,
+    ...visibleBlocks.map((b) => Math.floor(toMinutes(b.start_time) / 30) * 30),
+    ...plannedTasks.map((t) => Math.floor(toMinutes(t.start_time!) / 30) * 30),
+  );
+
+  const doneCount = visibleBlocks.filter((b) => b.completed_at).length + plannedTasks.filter((t) => t.status === 'done').length;
+  const totalCount = visibleBlocks.length + plannedTasks.length;
 
   const handleToggle = (block: TimeBlockWithCategory) => {
     const wasCompleted = !!block.completed_at;
@@ -125,17 +162,18 @@ export default function SchedulePage() {
   };
 
   // ---- Keep calendars in sync without a button press ----
-  // Syncs the day you're looking at when you open Schedule, change day, or come
-  // back to the app. Each day is re-synced at most once a minute.
+  // Syncs the day you're looking at when you open Schedule, change day, come
+  // back to the app, and every few minutes while it's open.
   const lastSynced = useRef<Record<string, number>>({});
   const runSync = useCallback(async (date: string, opts: { force?: boolean; quiet?: boolean } = {}) => {
     if (cal.feeds.length === 0) return;
-    if (!opts.force && Date.now() - (lastSynced.current[date] ?? 0) < 60_000) return;
-    lastSynced.current[date] = Date.now();
+    const key = `${date}|${settings.timezone}`;
+    if (!opts.force && Date.now() - (lastSynced.current[key] ?? 0) < 45_000) return;
+    lastSynced.current[key] = Date.now();
     setSyncing(true);
     if (!opts.quiet) setSyncMessage(null);
     try {
-      const results = await cal.sync(date);
+      const results = await cal.sync(date, undefined, settings.timezone);
       const failed = results.filter((r) => r.error);
       const changed = results.reduce((n, r) => n + r.added + r.updated + r.removed, 0);
       if (changed > 0) await refetch();
@@ -153,107 +191,234 @@ export default function SchedulePage() {
     } finally {
       setSyncing(false);
     }
-  }, [cal, refetch]);
+  }, [cal, refetch, settings.timezone]);
 
   const feedCount = cal.feeds.length;
   useEffect(() => {
     if (feedCount > 0) void runSync(dateStr, { quiet: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dateStr, feedCount]);
+  }, [dateStr, feedCount, settings.timezone]);
 
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void runSync(dateStr, { quiet: true });
     };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void runSync(dateStr, { quiet: true, force: true });
+    }, SYNC_EVERY_MS);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(id);
+    };
   }, [dateStr, runSync]);
 
+  const addTask = (title: string, labelId: string | null) => {
+    void tk.addTask({ title, label_id: labelId });
+  };
+
+  const dropTask = (id: string, start: number, duration: number) => {
+    void tk.updateTask(id, {
+      scheduled_date: dateStr,
+      start_time: toTime(start),
+      duration_min: Math.max(15, duration),
+    });
+  };
+
+  const dateNav = (
+    <div className="sched-datebar">
+      <button className="sched-datebar-btn" onClick={() => setDateStr((d) => shiftDate(d, -1))} aria-label="Previous day">
+        <ChevronLeft size={18} />
+      </button>
+      <button className="sched-datebar-label" onClick={() => setDateStr(today)} title="Jump to today">
+        <span className="sched-datebar-day">{format(dateForLabel(dateStr), 'EEEE')}</span>
+        <span className="sched-datebar-date">
+          {isToday ? 'Today · ' : ''}{format(dateForLabel(dateStr), 'MMM d')}
+        </span>
+      </button>
+      <button className="sched-datebar-btn" onClick={() => setDateStr((d) => shiftDate(d, 1))} aria-label="Next day">
+        <ChevronRight size={18} />
+      </button>
+    </div>
+  );
+
+  const calendarBar = (
+    <CalendarBar
+      feeds={cal.feeds}
+      loading={cal.loading}
+      hidden={hidden}
+      syncing={syncing}
+      syncMessage={syncMessage}
+      onToggle={toggleHidden}
+      onSync={() => runSync(dateStr, { force: true })}
+      onManage={() => setShowCalendars(true)}
+      inline={isDesktop}
+    />
+  );
+
+  const tzLabel = tzShortName(settings.timezone);
+
   return (
-    <div className="page">
-      <AppHeader title="Schedule" subtitle="Time blocks" />
-
-      {/* Date navigator */}
-      <div className="sched-datebar">
-        <button
-          className="sched-datebar-btn"
-          onClick={() => setAnchorDate((d) => addDays(d, -1))}
-          aria-label="Previous day"
-        >
-          <ChevronLeft size={18} />
-        </button>
-        <button
-          className="sched-datebar-label"
-          onClick={() => setAnchorDate(new Date())}
-          title="Jump to today"
-        >
-          <span className="sched-datebar-day">{format(anchorDate, 'EEEE')}</span>
-          <span className="sched-datebar-date">
-            {isToday ? 'Today · ' : ''}{format(anchorDate, 'MMM d')}
-          </span>
-        </button>
-        <button
-          className="sched-datebar-btn"
-          onClick={() => setAnchorDate((d) => addDays(d, 1))}
-          aria-label="Next day"
-        >
-          <ChevronRight size={18} />
-        </button>
-      </div>
-
-      {/* Progress ring */}
-      <div className="sched-progress">
-        <ProgressRing done={doneCount} total={totalCount} />
-        <div className="sched-progress-text">
-          <div className="sched-progress-count">
-            {doneCount} <span>of {totalCount}</span>
+    <div className={`page ${isDesktop ? 'sched-desk-page' : ''}`}>
+      {isDesktop ? (
+        <>
+          <div className="sched-desk-top">
+            <div className="sched-desk-title">
+              <h1>Schedule</h1>
+              <button className="sched-desk-tz" onClick={() => setShowSettings(true)} title="Time zone and day start">
+                {tzLabel} · day starts {fmtMinutes(dayStartMin)} <Settings2 size={12} />
+              </button>
+            </div>
+            {dateNav}
+            <div className="sched-desk-progress">
+              <ProgressRing done={doneCount} total={totalCount} size={40} stroke={5} />
+              <div>
+                <strong>{doneCount}</strong>/{totalCount}
+                <span>{totalCount - doneCount > 0 ? `${totalCount - doneCount} to go` : totalCount ? 'All done' : 'Nothing planned'}</span>
+              </div>
+            </div>
+            <div className="sched-view-toggle">
+              <button className={deskView === 'plan' ? 'on' : ''} onClick={() => { setDeskView('plan'); localStorage.setItem(DESK_VIEW_KEY, 'plan'); }}>
+                <CalendarRange size={14} /> Plan
+              </button>
+              <button className={deskView === 'board' ? 'on' : ''} onClick={() => { setDeskView('board'); localStorage.setItem(DESK_VIEW_KEY, 'board'); }}>
+                <LayoutGrid size={14} /> Board
+              </button>
+            </div>
           </div>
-          <div className="sched-progress-label">
-            {totalCount === 0 ? 'No blocks yet' :
-              doneCount === totalCount ? 'All done — nice work' :
-              `${totalCount - doneCount} to go`}
-          </div>
-        </div>
-      </div>
 
-      <CalendarBar
-        feeds={cal.feeds}
-        loading={cal.loading}
-        hidden={hidden}
-        syncing={syncing}
-        syncMessage={syncMessage}
-        onToggle={toggleHidden}
-        onSync={() => runSync(dateStr, { force: true })}
-        onManage={() => setShowCalendars(true)}
-      />
-
-      {loading ? (
-        <LoadingSpinner message="Loading schedule..." />
-      ) : visibleBlocks.length === 0 ? (
-        blocks.length > 0 ? (
-          <p className="sched-hidden-note">All of today's blocks are hidden by your calendar filters.</p>
-        ) : (
-          <EmptyState onAdd={() => setShowAdd(true)} />
-        )
-      ) : (
-        <div className="sched-timeline">
-          {visibleBlocks.map((block) => (
-            <TimeBlockRow
-              key={block.id}
-              block={block}
-              calendar={block.calendar_id ? feedById.get(block.calendar_id) ?? null : null}
-              celebrating={celebratingId === block.id}
-              onToggle={() => handleToggle(block)}
-              onEditBlock={() => setEditingBlock(block)}
-              onEditCategory={() => block.category && setEditingCategory(block.category)}
+          {deskView === 'plan' ? (
+            <div className="sched-desk-cols">
+              <aside className="sched-desk-inbox">
+                <div className="sched-desk-inbox-head">
+                  <h2>Tasks</h2>
+                  <span>{tk.tasks.filter((t) => t.status !== 'done').length} open</span>
+                </div>
+                <TaskPanel
+                  tasks={tk.tasks}
+                  labels={tk.labels}
+                  today={today}
+                  onAdd={addTask}
+                  onUpdate={tk.updateTask}
+                  onOpen={setEditingTask}
+                  onManageLabels={() => setShowLabels(true)}
+                  draggable
+                />
+              </aside>
+              <div className="sched-desk-main">
+                {calendarBar}
+                {loading ? (
+                  <LoadingSpinner message="Loading schedule..." />
+                ) : (
+                  <DayGrid
+                    date={dateStr}
+                    axisStart={axisStart}
+                    nowMin={nowMin}
+                    tasks={plannedTasks}
+                    labelsById={labelsById}
+                    blocks={visibleBlocks}
+                    feedById={feedById}
+                    onDropTask={dropTask}
+                    onUpdateTask={tk.updateTask}
+                    onOpenTask={setEditingTask}
+                    onOpenBlock={setEditingBlock}
+                    onToggleBlock={handleToggle}
+                    tzLabel={tzLabel}
+                  />
+                )}
+              </div>
+            </div>
+          ) : (
+            <TaskPanel
+              tasks={tk.tasks}
+              labels={tk.labels}
+              today={today}
+              onAdd={addTask}
+              onUpdate={tk.updateTask}
+              onOpen={setEditingTask}
+              onManageLabels={() => setShowLabels(true)}
+              draggable
+              board
             />
-          ))}
-        </div>
+          )}
+        </>
+      ) : (
+        <>
+          <AppHeader title="Schedule" subtitle="Time blocks" />
+          {dateNav}
+
+          <div className="sched-mobile-tabs">
+            <button className={mobileTab === 'timeline' ? 'on' : ''} onClick={() => setMobileTab('timeline')}>Timeline</button>
+            <button className={mobileTab === 'tasks' ? 'on' : ''} onClick={() => setMobileTab('tasks')}>
+              Tasks <span>{tk.tasks.filter((t) => t.status !== 'done').length}</span>
+            </button>
+          </div>
+
+          {mobileTab === 'tasks' ? (
+            <TaskPanel
+              tasks={tk.tasks}
+              labels={tk.labels}
+              today={today}
+              onAdd={addTask}
+              onUpdate={tk.updateTask}
+              onOpen={setEditingTask}
+              onManageLabels={() => setShowLabels(true)}
+              draggable={false}
+            />
+          ) : (
+            <>
+              <div className="sched-progress">
+                <ProgressRing done={doneCount} total={totalCount} />
+                <div className="sched-progress-text">
+                  <div className="sched-progress-count">
+                    {doneCount} <span>of {totalCount}</span>
+                  </div>
+                  <div className="sched-progress-label">
+                    {totalCount === 0 ? 'No blocks yet' :
+                      doneCount === totalCount ? 'All done, nice work' :
+                      `${totalCount - doneCount} to go`}
+                  </div>
+                </div>
+                <button className="sched-mobile-tz" onClick={() => setShowSettings(true)}>
+                  {tzLabel} <Settings2 size={12} />
+                </button>
+              </div>
+
+              {calendarBar}
+
+              {loading ? (
+                <LoadingSpinner message="Loading schedule..." />
+              ) : visibleBlocks.length === 0 && plannedTasks.length === 0 ? (
+                blocks.length > 0 ? (
+                  <p className="sched-hidden-note">All of today's blocks are hidden by your calendar filters.</p>
+                ) : (
+                  <EmptyState onAdd={() => setShowAdd(true)} />
+                )
+              ) : (
+                <MobileTimeline
+                  blocks={visibleBlocks}
+                  tasks={plannedTasks}
+                  nowMin={nowMin}
+                  feedById={feedById}
+                  labelsById={labelsById}
+                  celebratingId={celebratingId}
+                  onToggleBlock={handleToggle}
+                  onEditBlock={setEditingBlock}
+                  onEditCategory={(b) => b.category && setEditingCategory(b.category)}
+                  onOpenTask={setEditingTask}
+                  onToggleTask={(t) => tk.updateTask(t.id, { status: t.status === 'done' ? 'todo' : 'done' })}
+                />
+              )}
+            </>
+          )}
+        </>
       )}
 
-      <button className="fab" onClick={() => setShowAdd(true)} aria-label="Add block">
-        <Plus size={22} />
-      </button>
+      {!(isDesktop && deskView === 'board') && !(!isDesktop && mobileTab === 'tasks') && (
+        <button className="fab" onClick={() => setShowAdd(true)} aria-label="Add block" title="Add a calendar block">
+          <Plus size={22} />
+        </button>
+      )}
 
       {showAdd && (
         <BlockModal
@@ -294,20 +459,54 @@ export default function SchedulePage() {
         />
       )}
 
+      {editingTask && (
+        <TaskModal
+          task={editingTask}
+          labels={tk.labels}
+          defaultDate={dateStr}
+          onClose={() => setEditingTask(null)}
+          onSave={(patch) => { void tk.updateTask(editingTask.id, patch); setEditingTask(null); }}
+          onDelete={() => { void tk.deleteTask(editingTask.id); setEditingTask(null); }}
+        />
+      )}
+
+      {showLabels && (
+        <LabelsModal
+          labels={tk.labels}
+          onClose={() => setShowLabels(false)}
+          onAdd={tk.addLabel}
+          onUpdate={tk.updateLabel}
+          onDelete={tk.deleteLabel}
+        />
+      )}
+
+      {showSettings && (
+        <SettingsModal
+          settings={settings}
+          onClose={() => setShowSettings(false)}
+          onSave={(s) => {
+            saveScheduleSettings(s);
+            setSettings(s);
+            setDateStr(scheduleToday(s));
+            setShowSettings(false);
+          }}
+        />
+      )}
+
       {showCalendars && (
         <CalendarsModal
           feeds={cal.feeds}
           onClose={() => setShowCalendars(false)}
           onAdd={async (values) => {
             const feed = await cal.addFeed(values);
-            const [result] = await cal.sync(dateStr, feed.id);
+            const [result] = await cal.sync(dateStr, feed.id, settings.timezone);
             await refetch();
             return result?.error ?? null;
           }}
           onUpdate={async (id, patch) => {
             await cal.updateFeed(id, patch);
             if (patch.ical_url) {
-              const [result] = await cal.sync(dateStr, id);
+              const [result] = await cal.sync(dateStr, id, settings.timezone);
               await refetch();
               return result?.error ?? null;
             }
@@ -322,6 +521,146 @@ export default function SchedulePage() {
     </div>
   );
 }
+
+// ============================================
+// MobileTimeline — blocks + planned tasks in time order, with a red "now" line
+// ============================================
+function MobileTimeline({
+  blocks, tasks, nowMin, feedById, labelsById, celebratingId,
+  onToggleBlock, onEditBlock, onEditCategory, onOpenTask, onToggleTask,
+}: {
+  blocks: TimeBlockWithCategory[];
+  tasks: Task[];
+  nowMin: number | null;
+  feedById: Map<string, CalendarFeed>;
+  labelsById: Map<string, { name: string; color: string }>;
+  celebratingId: string | null;
+  onToggleBlock: (b: TimeBlockWithCategory) => void;
+  onEditBlock: (b: TimeBlockWithCategory) => void;
+  onEditCategory: (b: TimeBlockWithCategory) => void;
+  onOpenTask: (t: Task) => void;
+  onToggleTask: (t: Task) => void;
+}) {
+  type Item = { kind: 'block'; start: number; b: TimeBlockWithCategory } | { kind: 'task'; start: number; t: Task };
+  const items: Item[] = [
+    ...blocks.map((b) => ({ kind: 'block' as const, start: toMinutes(b.start_time), b })),
+    ...tasks.map((t) => ({ kind: 'task' as const, start: toMinutes(t.start_time!), t })),
+  ].sort((a, b) => a.start - b.start);
+
+  // The line goes right before the first thing that hasn't started yet.
+  const nowIndex = nowMin == null ? -1 : (() => {
+    const i = items.findIndex((it) => it.start > nowMin);
+    return i === -1 ? items.length : i;
+  })();
+  const nowLine = nowMin != null && (
+    <div className="sched-now-line" key="now">
+      <span>{fmtMinutes(nowMin)}</span>
+    </div>
+  );
+
+  return (
+    <div className="sched-timeline">
+      {items.map((it, i) => (
+        <div key={it.kind === 'block' ? it.b.id : it.t.id} className="sched-timeline-item">
+          {i === nowIndex && nowLine}
+          {it.kind === 'block' ? (
+            <TimeBlockRow
+              block={it.b}
+              calendar={it.b.calendar_id ? feedById.get(it.b.calendar_id) ?? null : null}
+              celebrating={celebratingId === it.b.id}
+              onToggle={() => onToggleBlock(it.b)}
+              onEditBlock={() => onEditBlock(it.b)}
+              onEditCategory={() => onEditCategory(it.b)}
+            />
+          ) : (
+            <PlannedTaskRow task={it.t} label={it.t.label_id ? labelsById.get(it.t.label_id) : undefined}
+              onOpen={() => onOpenTask(it.t)} onToggle={() => onToggleTask(it.t)} />
+          )}
+        </div>
+      ))}
+      {nowIndex === items.length && nowLine}
+    </div>
+  );
+}
+
+function PlannedTaskRow({ task, label, onOpen, onToggle }: {
+  task: Task; label: { name: string; color: string } | undefined; onOpen: () => void; onToggle: () => void;
+}) {
+  const color = label?.color ?? '#475569';
+  const start = toMinutes(task.start_time!);
+  return (
+    <div className={`sched-row sched-task-row ${task.status === 'done' ? 'is-done' : ''}`}>
+      <div className="sched-row-time">
+        <div className="sched-row-time-start">{fmtMinutes(start)}</div>
+        <div className="sched-row-time-dur">{fmtDuration(task.duration_min)}</div>
+      </div>
+      <button className="sched-task-card" style={{ '--task-color': color } as React.CSSProperties} onClick={onOpen}>
+        <span className="sched-task-kicker">Task{label ? ` · ${label.name}` : ''}</span>
+        <span className="sched-task-title">{task.title}</span>
+      </button>
+      <StatusButton status={task.status} color={color} size={28} onClick={onToggle} />
+    </div>
+  );
+}
+
+// ============================================
+// SettingsModal — schedule time zone + when the day starts
+// ============================================
+const TZ_CHOICES = [
+  { tz: 'America/New_York', label: 'Eastern (New York)' },
+  { tz: 'America/Chicago', label: 'Central (Chicago)' },
+  { tz: 'America/Denver', label: 'Mountain (Denver)' },
+  { tz: 'America/Vancouver', label: 'Pacific (Vancouver)' },
+  { tz: 'America/Bogota', label: 'Colombia (Medellín)' },
+  { tz: 'Asia/Kuala_Lumpur', label: 'Malaysia (Kuala Lumpur)' },
+  { tz: 'Europe/London', label: 'UK (London)' },
+  { tz: 'UTC', label: 'UTC' },
+];
+
+function SettingsModal({ settings, onClose, onSave }: {
+  settings: ScheduleSettings;
+  onClose: () => void;
+  onSave: (s: ScheduleSettings) => void;
+}) {
+  const [timezone, setTimezone] = useState(settings.timezone);
+  const [dayStart, setDayStart] = useState(settings.dayStart);
+  const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const choices = TZ_CHOICES.some((c) => c.tz === device) ? TZ_CHOICES : [...TZ_CHOICES, { tz: device, label: `This device (${device})` }];
+  if (!choices.some((c) => c.tz === timezone)) choices.push({ tz: timezone, label: timezone });
+  const now = zonedNow(timezone);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h3>Schedule time</h3>
+          <button className="btn btn-ghost" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        </div>
+        <div className="modal-body">
+          <label className="form-label">
+            <span>Time zone <span className="form-hint">your schedule and calendars show in this zone, wherever you are</span></span>
+            <select className="input" value={timezone} onChange={(e) => setTimezone(e.target.value)}>
+              {choices.map((c) => <option key={c.tz} value={c.tz}>{c.label}</option>)}
+            </select>
+          </label>
+          <label className="form-label">
+            <span>Day starts at <span className="form-hint">the timeline begins here; before this still counts as the previous day</span></span>
+            <input className="input" type="time" step={900} value={dayStart} onChange={(e) => setDayStart(e.target.value)} />
+          </label>
+          <p className="sched-gcal-help">It's {fmtMinutes(now.minutes)} there right now.</p>
+        </div>
+        <div className="modal-foot">
+          <span />
+          <div className="modal-foot-right">
+            <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+            <button className="btn btn-primary" onClick={() => onSave({ timezone, dayStart: dayStart.slice(0, 5) })} disabled={!dayStart}>Save</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 
 // ============================================
 // TimeBlockRow — a single row in the timeline
@@ -423,9 +762,7 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
 // ============================================
 // ProgressRing — SVG donut showing done/total
 // ============================================
-function ProgressRing({ done, total }: { done: number; total: number }) {
-  const size = 56;
-  const stroke = 6;
+function ProgressRing({ done, total, size = 56, stroke = 6 }: { done: number; total: number; size?: number; stroke?: number }) {
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const pct = total > 0 ? done / total : 0;
@@ -660,7 +997,9 @@ function CalendarBar({
   onToggle,
   onSync,
   onManage,
+  inline,
 }: {
+  inline?: boolean;
   feeds: CalendarFeed[];
   loading: boolean;
   hidden: Set<string>;
@@ -716,7 +1055,7 @@ function CalendarBar({
   };
 
   return (
-    <div className={`sched-cal-bar ${errored.length ? 'has-error' : ''}`}>
+    <div className={`sched-cal-bar ${errored.length ? 'has-error' : ''} ${inline ? 'inline' : ''}`}>
       <div className="sched-cal-chips">
         {feeds.map((f) => chip(f.id, f.name, f.color, !!f.last_error))}
         {chip(MINE, 'My blocks', '#94a3b8')}

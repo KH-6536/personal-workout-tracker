@@ -340,3 +340,37 @@ export interface ProgressPhoto {
   created_at: string;
   updated_at: string;
 }
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+
+export const TASK_STATUSES: { status: TaskStatus; label: string }[] = [
+  { status: 'todo', label: 'Not started' },
+  { status: 'in_progress', label: 'In progress' },
+  { status: 'done', label: 'Done' },
+];
+
+export interface TaskLabel {
+  id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Task {
+  id: string;
+  user_id: string;
+  title: string;
+  notes: string | null;
+  status: TaskStatus;
+  label_id: string | null;
+  scheduled_date: string | null; // YYYY-MM-DD, set when planned onto a day
+  start_time: string | null;     // HH:MM:SS
+  duration_min: number;
+  sort_order: number;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
