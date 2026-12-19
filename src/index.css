@@ -5431,3 +5431,17 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
 }
 
 .modal .sched-modal-row > * { min-width: 0; }
+
+.sched-clock-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  border-radius: 8px;
+  padding: 0.35rem 0.6rem;
+  margin-bottom: 0.75rem;
+}
+.sched-desk-top .sched-clock-warn { margin: 0; }

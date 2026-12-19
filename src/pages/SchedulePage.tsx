@@ -17,7 +17,7 @@ import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task } from '.
 import { format, formatDistanceToNow } from 'date-fns';
 import {
   loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
-  toMinutes, toTime, fmtMinutes, tzShortName, type ScheduleSettings,
+  toMinutes, toTime, fmtMinutes, tzShortName, serverNow, syncServerClock, type ScheduleSettings,
 } from '../lib/scheduleTime';
 
 // Map the icon-name strings we persist to actual lucide components.
@@ -86,11 +86,21 @@ export default function SchedulePage() {
   const [settings, setSettings] = useState<ScheduleSettings>(loadScheduleSettings);
 
   // Clock tick so the now-line moves and "today" rolls over at the day-start hour.
-  const [clock, setClock] = useState(() => Date.now());
+  const [clock, setClock] = useState(() => serverNow());
+  const [clockSkew, setClockSkew] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    void syncServerClock().then((skew) => {
+      if (!alive) return;
+      setClockSkew(skew);
+      setClock(serverNow());
+    });
+    return () => { alive = false; };
+  }, []);
   useEffect(() => {
     // Browsers pause timers while the tab/app is in the background or the
     // computer sleeps, so also refresh the moment the page is visible again.
-    const tick = () => setClock(Date.now());
+    const tick = () => setClock(serverNow());
     const id = window.setInterval(tick, 30_000);
     const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
     document.addEventListener('visibilitychange', onVisible);
@@ -282,6 +292,7 @@ export default function SchedulePage() {
               </button>
             </div>
             {dateNav}
+            {Math.abs(clockSkew) > 120_000 && <ClockWarning skew={clockSkew} />}
             <div className="sched-desk-progress">
               <ProgressRing done={doneCount} total={totalCount} size={40} stroke={5} />
               <div>
@@ -358,6 +369,7 @@ export default function SchedulePage() {
         <>
           <AppHeader title="Schedule" subtitle="Time blocks" />
           {dateNav}
+          {Math.abs(clockSkew) > 120_000 && <ClockWarning skew={clockSkew} />}
 
           <div className="sched-mobile-tabs">
             <button className={mobileTab === 'timeline' ? 'on' : ''} onClick={() => setMobileTab('timeline')}>Timeline</button>
@@ -530,6 +542,16 @@ export default function SchedulePage() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+function ClockWarning({ skew }: { skew: number }) {
+  const mins = Math.round(Math.abs(skew) / 60_000);
+  const amount = mins >= 60 ? `${Math.round(mins / 6) / 10}h` : `${mins} min`;
+  return (
+    <div className="sched-clock-warn" title="Using the correct time from the internet instead. Fix it in your computer's Date & Time settings so other apps are right too.">
+      <AlertTriangle size={13} /> Your device clock is {amount} {skew > 0 ? 'behind' : 'ahead'}. Showing the correct time.
     </div>
   );
 }

@@ -23,7 +23,7 @@ export function saveScheduleSettings(s: ScheduleSettings) {
 }
 
 /** Wall clock in `timezone` right now: date (YYYY-MM-DD) and minutes since midnight. */
-export function zonedNow(timezone: string, at: Date = new Date()): { date: string; minutes: number } {
+export function zonedNow(timezone: string, at: Date = new Date(serverNow())): { date: string; minutes: number } {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone, hour12: false,
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -37,7 +37,7 @@ export function zonedNow(timezone: string, at: Date = new Date()): { date: strin
 }
 
 /** "Today" in schedule terms: before the day-start hour still counts as the previous day. */
-export function scheduleToday(s: ScheduleSettings, at: Date = new Date()): string {
+export function scheduleToday(s: ScheduleSettings, at: Date = new Date(serverNow())): string {
   const now = zonedNow(s.timezone, at);
   return now.minutes < toMinutes(s.dayStart) ? shiftDate(now.date, -1) : now.date;
 }
@@ -84,4 +84,30 @@ export function tzShortName(timezone: string): string {
   } catch {
     return timezone;
   }
+}
+
+// ---- Trust the server's clock, not the device's ----
+// If the computer's clock or time zone setting is wrong, Date.now() is off by
+// hours. We read the Date header from our own server once and correct for it.
+let clockSkewMs = 0;
+
+export function serverNow(): number {
+  return Date.now() + clockSkewMs;
+}
+
+/** Measures how far the device clock is from the server's. Returns the skew in ms. */
+export async function syncServerClock(): Promise<number> {
+  try {
+    const t0 = Date.now();
+    const res = await fetch(`/manifest.webmanifest?t=${t0}`, { method: 'HEAD', cache: 'no-store' });
+    const t1 = Date.now();
+    const header = res.headers.get('date');
+    if (!header) return clockSkewMs;
+    const server = new Date(header).getTime();
+    if (Number.isNaN(server)) return clockSkewMs;
+    const skew = server - (t0 + t1) / 2;
+    // The header only has whole seconds, so ignore tiny differences.
+    clockSkewMs = Math.abs(skew) > 5_000 ? skew : 0;
+  } catch { /* offline: keep the device clock */ }
+  return clockSkewMs;
 }
