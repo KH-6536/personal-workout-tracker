@@ -2,11 +2,11 @@ import { useState, useEffect, useRef, useCallback, useMemo, useSyncExternalStore
 import {
   ChevronLeft, ChevronRight, Plus, X, Check, Trash2, Palette, Circle,
   Dumbbell, Brain, Phone, Utensils, Moon, BookOpen, Footprints, Coffee, Mail, NotebookPen,
-  CalendarSync, RefreshCw, AlertTriangle, Pencil, Eye, EyeOff, Settings2, LayoutGrid, CalendarRange,
+  CalendarSync, RefreshCw, AlertTriangle, Pencil, Eye, EyeOff, Settings2, LayoutGrid, CalendarRange, CalendarDays,
   type LucideIcon,
 } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import { useTimeBlocks, iconForTitle } from '../hooks/useTimeBlocks';
+import { useTimeBlocks, iconForTitle, blockColor } from '../hooks/useTimeBlocks';
 import { useCalendarFeeds } from '../hooks/useCalendarFeeds';
 import { useTasks } from '../hooks/useTasks';
 import { AppHeader } from '../components/Layout';
@@ -136,9 +136,19 @@ export default function SchedulePage() {
 
   const {
     blocks, categories, loading,
-    createBlock, updateBlock, deleteBlock, toggleComplete, updateCategory,
+    createBlock, updateBlock, deleteBlock, toggleComplete, updateCategory, ensureCategory,
     refetch,
   } = useTimeBlocks(user?.id, dateStr);
+  /** Color every event with this block's name. null = go back to the calendar's color. */
+  const setNameColor = async (b: TimeBlockWithCategory, color: string | null) => {
+    const c = b.category ?? (await ensureCategory(b.category_name || b.title));
+    if (!c) return;
+    await updateCategory(c.id, color ? { color, override_calendar_color: true } : { override_calendar_color: false });
+  };
+  const openCategoryFor = async (b: TimeBlockWithCategory) => {
+    const c = b.category ?? (await ensureCategory(b.category_name || b.title));
+    if (c) setEditingCategory(c);
+  };
   const cal = useCalendarFeeds(user?.id);
   const tk = useTasks(user?.id);
 
@@ -460,7 +470,7 @@ export default function SchedulePage() {
                   celebratingId={celebratingId}
                   onToggleBlock={handleToggle}
                   onEditBlock={setEditingBlock}
-                  onEditCategory={(b) => b.category && setEditingCategory(b.category)}
+                  onEditCategory={openCategoryFor}
                   onOpenTask={setEditingTask}
                   onToggleTask={(t) => tk.updateTask(t.id, { status: t.status === 'done' ? 'todo' : 'done' })}
                 />
@@ -492,6 +502,12 @@ export default function SchedulePage() {
         <BlockModal
           initial={editingBlock}
           categories={categories}
+          calendar={editingBlock.calendar_id ? feedById.get(editingBlock.calendar_id) ?? null : null}
+          nameColor={(() => {
+            const c = categories.find((x) => x.name === (editingBlock.category_name || '').trim().toLowerCase());
+            return c?.override_calendar_color || !editingBlock.calendar_id ? c?.color ?? null : null;
+          })()}
+          onPickNameColor={(color) => setNameColor(editingBlock, color)}
           onClose={() => setEditingBlock(null)}
           onSubmit={async (values) => {
             await updateBlock(editingBlock.id, values);
@@ -509,7 +525,7 @@ export default function SchedulePage() {
           category={editingCategory}
           onClose={() => setEditingCategory(null)}
           onSave={async (updates) => {
-            await updateCategory(editingCategory.id, updates);
+            await updateCategory(editingCategory.id, { ...updates, override_calendar_color: true });
             setEditingCategory(null);
           }}
         />
@@ -764,7 +780,7 @@ function TimeBlockRow({
 }) {
   // Synced events take their calendar's color (Work vs Personal at a glance);
   // blocks you add keep their category color.
-  const color = calendar?.color ?? block.category?.color ?? '#3b82f6';
+  const color = blockColor(block, calendar);
   const iconName = block.category?.icon ?? iconForTitle(block.title);
   const Icon = ICON_MAP[iconName] ?? Circle;
   const isDone = !!block.completed_at;
@@ -877,9 +893,15 @@ function BlockModal({
   onClose,
   onSubmit,
   onDelete,
+  calendar,
+  nameColor,
+  onPickNameColor,
 }: {
   initial: TimeBlockWithCategory | null;
   categories: BlockCategory[];
+  calendar?: CalendarFeed | null;
+  nameColor?: string | null; // color chosen for every event with this name, if any
+  onPickNameColor?: (color: string | null) => Promise<void>;
   onClose: () => void;
   onSubmit: (values: {
     title: string;
@@ -896,6 +918,11 @@ function BlockModal({
   const [category, setCategory] = useState(initial?.category_name ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
   const [saving, setSaving] = useState(false);
+  const [picked, setPicked] = useState<string | null>(nameColor ?? null);
+  const pickColor = (c: string | null) => {
+    setPicked(c);
+    onPickNameColor?.(c);
+  };
 
   const canSave = title.trim().length > 0 && end > start;
 
@@ -940,6 +967,37 @@ function BlockModal({
               <input className="input" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
             </label>
           </div>
+          {initial && onPickNameColor && (
+            <div className="form-label">
+              <span>
+                Color <span className="form-hint">every "{initial.title}" event, including repeats</span>
+              </span>
+              <div className="sched-swatches sched-swatches--compact">
+                {calendar && (
+                  <button
+                    type="button"
+                    className={`sched-swatch sched-swatch--cal ${picked == null ? 'is-selected' : ''}`}
+                    style={{ background: calendar.color }}
+                    onClick={() => pickColor(null)}
+                    title={`Use ${calendar.name} calendar color`}
+                    aria-label={`Use ${calendar.name} calendar color`}
+                  >
+                    <CalendarDays size={13} />
+                  </button>
+                )}
+                {COLOR_CHOICES.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={`sched-swatch ${c === picked ? 'is-selected' : ''}`}
+                    style={{ background: c }}
+                    onClick={() => pickColor(c)}
+                    aria-label={`Set color ${c}`}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
           <label className="form-label">
             Category <span className="form-hint">shares color with other blocks by this name</span>
             <input

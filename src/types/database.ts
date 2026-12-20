@@ -283,6 +283,7 @@ export interface BlockCategory {
   name: string;           // normalized key (lowercase, trimmed) — the join value
   color: string;          // hex
   icon: string | null;    // lucide icon name
+  override_calendar_color?: boolean; // true: this color beats the calendar's color for synced events
   created_at: string;
   updated_at: string;
 }

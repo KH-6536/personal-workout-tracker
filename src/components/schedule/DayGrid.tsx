@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, X, CalendarClock, ListTodo } from 'lucide-react';
 import type { CalendarFeed, Task, TaskLabel, TimeBlockWithCategory } from '../../types/database';
 import type { TaskInput } from '../../hooks/useTasks';
+import { blockColor } from '../../hooks/useTimeBlocks';
 import { fmtMinutes, toMinutes } from '../../lib/scheduleTime';
 import { StatusButton } from './Tasks';
 import { drag } from './dragState';
@@ -271,7 +272,7 @@ export default function DayGrid({
           <div className="grid-lane grid-lane-cal">
             {blockSpans.map(({ b, start, end }) => {
               const cal = b.calendar_id ? feedById.get(b.calendar_id) : undefined;
-              const color = cal?.color ?? b.category?.color ?? '#3b82f6';
+              const color = blockColor(b, cal);
               const h = Math.max(22, (end - start) * PPM - 2);
               const tiny = h < 40;
               const done = !!b.completed_at;

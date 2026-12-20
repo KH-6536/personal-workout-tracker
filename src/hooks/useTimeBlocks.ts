@@ -7,6 +7,19 @@ export function normalizeCategoryName(raw: string): string {
   return raw.trim().toLowerCase();
 }
 
+/**
+ * The color a block shows. Synced events take their calendar's color unless you
+ * picked a color for that event name, which then wins (so recurring events keep it).
+ */
+export function blockColor(
+  block: TimeBlockWithCategory,
+  calendar: { color: string } | null | undefined,
+): string {
+  const cat = block.category;
+  if (cat?.override_calendar_color) return cat.color;
+  return calendar?.color ?? cat?.color ?? '#3b82f6';
+}
+
 // A rotating palette used when auto-creating a category — the user can change it later.
 const PALETTE = [
   '#22c55e', // green
@@ -240,7 +253,7 @@ export function useTimeBlocks(userId: string | undefined, date: string) {
   // Update a category — the color/icon change flows to every block that
   // references it because rendering joins by name.
   const updateCategory = useCallback(
-    async (id: string, updates: Partial<Pick<BlockCategory, 'color' | 'icon' | 'name'>>) => {
+    async (id: string, updates: Partial<Pick<BlockCategory, 'color' | 'icon' | 'name' | 'override_calendar_color'>>) => {
       const patch = { ...updates };
       if (patch.name !== undefined) patch.name = normalizeCategoryName(patch.name);
       setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
@@ -270,6 +283,7 @@ export function useTimeBlocks(userId: string | undefined, date: string) {
     deleteBlock,
     toggleComplete,
     updateCategory,
+    ensureCategory,
     refetch: fetchAll,
   };
 }

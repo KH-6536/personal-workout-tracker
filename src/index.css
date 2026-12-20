@@ -5638,3 +5638,13 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
   white-space: nowrap;
   max-width: 100%;
 }
+.sched-swatch--cal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+}
+.sched-swatches--compact {
+  grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
+  gap: 0.45rem;
+}
