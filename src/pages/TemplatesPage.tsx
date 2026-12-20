@@ -16,7 +16,7 @@ function TemplateDetail({
   templateId: string;
   userId: string;
 }) {
-  const { templateExercises, loading, addExerciseToTemplate, removeExerciseFromTemplate, updateDefaultSets, swapExercises } =
+  const { templateExercises, loading, addExerciseToTemplate, removeExerciseFromTemplate, updateDefaultSets, moveExercise } =
     useTemplateExercises(templateId);
   const { exercises, addExercise } = useExercises(userId);
   const [showPicker, setShowPicker] = useState(false);
@@ -62,7 +62,7 @@ function TemplateDetail({
         exerciseId = created.id;
       }
 
-      const nextOrder = templateExercises.length;
+      const nextOrder = templateExercises.reduce((m, te) => Math.max(m, te.sort_order + 1), 0);
       await addExerciseToTemplate(exerciseId, nextOrder);
     } finally {
       setAdding(null);
@@ -90,7 +90,7 @@ function TemplateDetail({
       // Check if already in this template
       const alreadyInTemplate = templateExercises.some((te) => te.exercise_id === exerciseId);
       if (!alreadyInTemplate) {
-        const nextOrder = templateExercises.length;
+        const nextOrder = templateExercises.reduce((m, te) => Math.max(m, te.sort_order + 1), 0);
         await addExerciseToTemplate(exerciseId, nextOrder);
       }
 
@@ -116,14 +116,14 @@ function TemplateDetail({
           <div className="te-reorder">
             <button
               className="btn-icon-small"
-              onClick={() => swapExercises(index, index - 1)}
+              onClick={() => moveExercise(index, -1)}
               disabled={index === 0}
             >
               <ArrowUp size={14} />
             </button>
             <button
               className="btn-icon-small"
-              onClick={() => swapExercises(index, index + 1)}
+              onClick={() => moveExercise(index, 1)}
               disabled={index === templateExercises.length - 1}
             >
               <ArrowDown size={14} />
@@ -339,17 +339,32 @@ export default function TemplatesPage() {
               <div className="template-card-actions" onClick={(e) => e.stopPropagation()}>
                 <button
                   className="btn-icon-small"
+                  title="Rename and edit exercises"
+                  aria-label={`Edit ${t.name}`}
                   onClick={() => {
                     setEditingId(t.id);
                     setEditName(t.name);
+                    setExpandedId(t.id);
                   }}
                 >
                   <Edit3 size={14} />
                 </button>
-                <button className="btn-icon-small danger" onClick={() => deleteTemplate(t.id)}>
+                <button
+                  className="btn-icon-small danger"
+                  aria-label={`Delete ${t.name}`}
+                  onClick={() => {
+                    if (confirm(`Delete the "${t.name}" split? This can't be undone.`)) deleteTemplate(t.id);
+                  }}
+                >
                   <Trash2 size={14} />
                 </button>
-                {expandedId === t.id ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                <button
+                  className="btn-icon-small"
+                  aria-label={expandedId === t.id ? `Collapse ${t.name}` : `Open ${t.name}`}
+                  onClick={() => setExpandedId(expandedId === t.id ? null : t.id)}
+                >
+                  {expandedId === t.id ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                </button>
               </div>
             </div>
 

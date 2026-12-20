@@ -133,24 +133,30 @@ export function useTemplateExercises(templateId: string | undefined) {
     );
   }, []);
 
-  const swapExercises = useCallback(async (indexA: number, indexB: number) => {
-    setTemplateExercises((prev) => {
-      if (indexA < 0 || indexB < 0 || indexA >= prev.length || indexB >= prev.length) return prev;
-      const a = prev[indexA];
-      const b = prev[indexB];
-      // Swap sort_order values in DB
-      Promise.all([
-        supabase.from('template_exercises').update({ sort_order: b.sort_order }).eq('id', a.id),
-        supabase.from('template_exercises').update({ sort_order: a.sort_order }).eq('id', b.id),
-      ]);
-      // Swap locally
-      const next = [...prev];
-      const tempOrder = a.sort_order;
-      next[indexA] = { ...a, sort_order: b.sort_order };
-      next[indexB] = { ...b, sort_order: tempOrder };
-      return next.sort((x, y) => x.sort_order - y.sort_order);
-    });
-  }, []);
+  /**
+   * Move an exercise one slot up or down. Renumbers the whole list 0..n-1 so
+   * duplicate or gapped sort_order values (left by older adds/deletes) can't block a move.
+   */
+  const moveExercise = useCallback(
+    async (index: number, dir: -1 | 1) => {
+      const target = index + dir;
+      if (index < 0 || target < 0 || index >= templateExercises.length || target >= templateExercises.length) return;
+      const next = [...templateExercises];
+      [next[index], next[target]] = [next[target], next[index]];
+      const renumbered = next.map((te, i) => ({ ...te, sort_order: i }));
+      const changed = renumbered.filter((te) => templateExercises.find((o) => o.id === te.id)?.sort_order !== te.sort_order);
+      setTemplateExercises(renumbered);
+      const results = await Promise.all(
+        changed.map((te) => supabase.from('template_exercises').update({ sort_order: te.sort_order }).eq('id', te.id))
+      );
+      const failed = results.find((r) => r.error);
+      if (failed) {
+        console.error('Error reordering exercises:', failed.error);
+        fetchTemplateExercises();
+      }
+    },
+    [templateExercises, fetchTemplateExercises]
+  );
 
   return {
     templateExercises,
@@ -159,7 +165,7 @@ export function useTemplateExercises(templateId: string | undefined) {
     removeExerciseFromTemplate,
     updateSortOrder,
     updateDefaultSets,
-    swapExercises,
+    moveExercise,
     refetch: fetchTemplateExercises,
   };
 }
