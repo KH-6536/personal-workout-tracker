@@ -135,3 +135,37 @@ export function deviceClockInfo() {
   const utcOffset = `UTC${sign}${Math.floor(abs / 60)}${abs % 60 ? ':' + String(abs % 60).padStart(2, '0') : ''}`;
   return { tz, utcOffset };
 }
+
+/** "YYYY-MM-DD" + "HH:MM:SS" as wall time in `timezone` -> the real instant. */
+export function wallToInstant(date: string, time: string, timezone: string): Date {
+  const [Y, M, D] = date.split('-').map(Number);
+  const [h, m, sec] = time.split(':').map(Number);
+  const guess = Date.UTC(Y, M - 1, D, h, m, sec || 0);
+  const offsetAt = (ms: number) => {
+    const p: Record<string, string> = {};
+    for (const part of new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone, hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }).formatToParts(new Date(ms))) p[part.type] = part.value;
+    return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second)) - ms;
+  };
+  let ms = guess - offsetAt(guess);
+  ms = guess - offsetAt(ms); // second pass settles DST edges
+  return new Date(ms);
+}
+
+/**
+ * Re-express a block written in `fromTz` on `date` as wall times in `toTz`,
+ * cut to `date` in the new zone. Returns null if nothing of it falls on that day.
+ */
+export function convertBlockTimes(
+  date: string, start: string, end: string, fromTz: string, toTz: string,
+): { start_time: string; end_time: string } | null {
+  const s = zonedNow(toTz, wallToInstant(date, start, fromTz));
+  const e = zonedNow(toTz, wallToInstant(date, end, fromTz));
+  if (e.date < date || s.date > date) return null;
+  const startMin = s.date < date ? 0 : s.minutes;
+  const endMin = e.date > date ? 24 * 60 - 1 : e.minutes;
+  if (endMin <= startMin) return null;
+  return { start_time: toTime(startMin), end_time: toTime(endMin) };
+}

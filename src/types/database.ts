@@ -300,6 +300,7 @@ export interface TimeBlock {
   source: 'manual' | 'gcal';
   external_id: string | null;
   calendar_id: string | null; // which calendar feed a synced block came from
+  tz?: string | null;         // time zone the synced wall times were written in
   created_at: string;
   updated_at: string;
 }

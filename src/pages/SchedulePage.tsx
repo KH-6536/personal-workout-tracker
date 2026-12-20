@@ -17,7 +17,7 @@ import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task } from '.
 import { format, formatDistanceToNow } from 'date-fns';
 import {
   loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
-  toMinutes, toTime, fmtMinutes, tzShortName, serverNow, syncServerClock, deviceClockInfo, lastClockCheck, type ScheduleSettings,
+  toMinutes, toTime, fmtMinutes, tzShortName, convertBlockTimes, serverNow, syncServerClock, deviceClockInfo, lastClockCheck, type ScheduleSettings,
 } from '../lib/scheduleTime';
 
 // Map the icon-name strings we persist to actual lucide components.
@@ -152,7 +152,15 @@ export default function SchedulePage() {
   const sourceKey = (b: TimeBlockWithCategory) => b.calendar_id ?? MINE;
   const feedById = useMemo(() => new Map(cal.feeds.map((f) => [f.id, f])), [cal.feeds]);
   const labelsById = useMemo(() => new Map(tk.labels.map((l) => [l.id, l])), [tk.labels]);
-  const visibleBlocks = blocks.filter((b) => !hidden.has(sourceKey(b)));
+  // Synced events are stored in the zone of whichever device synced them last.
+  // Show them in this device's zone so the red line and events always agree.
+  const zonedBlocks = useMemo(() => blocks.flatMap((b) => {
+    if (!b.tz || b.tz === settings.timezone) return [b];
+    const t = convertBlockTimes(b.block_date, b.start_time, b.end_time, b.tz, settings.timezone);
+    return t ? [{ ...b, ...t }] : [];
+  }), [blocks, settings.timezone]);
+  const needsResync = blocks.some((b) => b.source === 'gcal' && b.tz !== settings.timezone);
+  const visibleBlocks = zonedBlocks.filter((b) => !hidden.has(sourceKey(b)));
   const plannedTasks = tk.tasks
     .filter((t) => t.scheduled_date === dateStr && t.start_time)
     .sort((a, b) => a.start_time!.localeCompare(b.start_time!));
@@ -217,6 +225,16 @@ export default function SchedulePage() {
       setSyncing(false);
     }
   }, [cal, refetch, settings.timezone]);
+
+  // Events were written in another zone (other device, or the zone just
+  // changed): re-sync right away so they're stored in this one.
+  const resyncedFor = useRef('');
+  useEffect(() => {
+    const key = `${dateStr}|${settings.timezone}`;
+    if (!needsResync || resyncedFor.current === key) return;
+    resyncedFor.current = key;
+    void runSync(dateStr, { force: true, quiet: true });
+  }, [needsResync, dateStr, settings.timezone, runSync]);
 
   const feedCount = cal.feeds.length;
   useEffect(() => {

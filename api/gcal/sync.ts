@@ -94,7 +94,7 @@ async function syncFeed(userId: string, feed: FeedRow, date: string, tz: string)
 
   const { data: existing, error: exErr } = await supabaseAdmin
     .from('time_blocks')
-    .select('id, external_id, title, start_time, end_time')
+    .select('id, external_id, title, start_time, end_time, tz')
     .eq('user_id', userId)
     .eq('block_date', date)
     .eq('calendar_id', feed.id);
@@ -118,11 +118,12 @@ async function syncFeed(userId: string, feed: FeedRow, date: string, tz: string)
         source: 'gcal',
         external_id: id,
         calendar_id: feed.id,
+        tz,
       });
-    } else if (row.title !== ev.title || row.start_time !== ev.start_time || row.end_time !== ev.end_time) {
+    } else if (row.title !== ev.title || row.start_time !== ev.start_time || row.end_time !== ev.end_time || row.tz !== tz) {
       await supabaseAdmin
         .from('time_blocks')
-        .update({ title: ev.title, start_time: ev.start_time, end_time: ev.end_time, category_name })
+        .update({ title: ev.title, start_time: ev.start_time, end_time: ev.end_time, category_name, tz })
         .eq('id', row.id);
       result.updated++;
     }
