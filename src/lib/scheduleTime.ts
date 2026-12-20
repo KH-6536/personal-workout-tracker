@@ -97,17 +97,41 @@ export function serverNow(): number {
 
 /** Measures how far the device clock is from the server's. Returns the skew in ms. */
 export async function syncServerClock(): Promise<number> {
+  const apply = (server: number, t0: number, t1: number) => {
+    const skew = server - (t0 + t1) / 2;
+    clockSkewMs = Math.abs(skew) > 5_000 ? skew : 0;
+    lastClockCheck = { ok: true, server, skew: clockSkewMs };
+  };
+  // 1) Our own API: never cached, millisecond precision.
   try {
     const t0 = Date.now();
-    const res = await fetch(`/manifest.webmanifest?t=${t0}`, { method: 'HEAD', cache: 'no-store' });
+    const res = await fetch(`/api/gcal/sync?t=${t0}`, { cache: 'no-store' });
     const t1 = Date.now();
-    const header = res.headers.get('date');
-    if (!header) return clockSkewMs;
-    const server = new Date(header).getTime();
-    if (Number.isNaN(server)) return clockSkewMs;
-    const skew = server - (t0 + t1) / 2;
-    // The header only has whole seconds, so ignore tiny differences.
-    clockSkewMs = Math.abs(skew) > 5_000 ? skew : 0;
+    if (res.ok) {
+      const body = await res.json();
+      if (typeof body?.now === 'number') { apply(body.now, t0, t1); return clockSkewMs; }
+    }
+  } catch { /* fall through */ }
+  // 2) Fallback: the Date header of any fresh response.
+  try {
+    const t0 = Date.now();
+    const res = await fetch(`/index.html?t=${t0}`, { method: 'HEAD', cache: 'no-store' });
+    const t1 = Date.now();
+    const server = new Date(res.headers.get('date') ?? '').getTime();
+    if (!Number.isNaN(server)) { apply(server, t0, t1); return clockSkewMs; }
   } catch { /* offline: keep the device clock */ }
+  lastClockCheck = { ok: false, server: null, skew: clockSkewMs };
   return clockSkewMs;
+}
+
+export let lastClockCheck: { ok: boolean; server: number | null; skew: number } | null = null;
+
+/** What the device itself reports, for the diagnostics readout. */
+export function deviceClockInfo() {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
+  const offsetMin = -new Date().getTimezoneOffset();
+  const sign = offsetMin >= 0 ? '+' : '-';
+  const abs = Math.abs(offsetMin);
+  const utcOffset = `UTC${sign}${Math.floor(abs / 60)}${abs % 60 ? ':' + String(abs % 60).padStart(2, '0') : ''}`;
+  return { tz, utcOffset };
 }

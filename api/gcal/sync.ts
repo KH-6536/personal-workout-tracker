@@ -29,6 +29,13 @@ export interface FeedSyncResult {
  * still sync.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // GET = the server's clock, so the app doesn't depend on the device's clock
+  // or time zone setting being right. (Lives here to stay under Vercel's
+  // function limit.)
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    return res.status(200).json({ now: Date.now() });
+  }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   const authHeader = req.headers.authorization;

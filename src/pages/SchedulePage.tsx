@@ -17,7 +17,7 @@ import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task } from '.
 import { format, formatDistanceToNow } from 'date-fns';
 import {
   loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
-  toMinutes, toTime, fmtMinutes, tzShortName, serverNow, syncServerClock, type ScheduleSettings,
+  toMinutes, toTime, fmtMinutes, tzShortName, serverNow, syncServerClock, deviceClockInfo, lastClockCheck, type ScheduleSettings,
 } from '../lib/scheduleTime';
 
 // Map the icon-name strings we persist to actual lucide components.
@@ -101,8 +101,11 @@ export default function SchedulePage() {
     // Browsers pause timers while the tab/app is in the background or the
     // computer sleeps, so also refresh the moment the page is visible again.
     const tick = () => setClock(serverNow());
+    const resync = () => {
+      void syncServerClock().then((skew) => { setClockSkew(skew); setClock(serverNow()); });
+    };
     const id = window.setInterval(tick, 30_000);
-    const onVisible = () => { if (document.visibilityState === 'visible') tick(); };
+    const onVisible = () => { if (document.visibilityState === 'visible') { tick(); resync(); } };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', tick);
     window.addEventListener('pageshow', tick);
@@ -546,6 +549,21 @@ export default function SchedulePage() {
   );
 }
 
+function ClockDiagnostics() {
+  const dev = deviceClockInfo();
+  const fmt = (ms: number) => new Date(ms).toISOString().slice(11, 19) + ' UTC';
+  const check = lastClockCheck;
+  const [deviceNow] = useState(() => Date.now());
+  return (
+    <div className="sched-clock-diag">
+      <div><span>Device time zone</span><strong>{dev.tz} ({dev.utcOffset})</strong></div>
+      <div><span>Device clock</span><strong>{fmt(deviceNow)}</strong></div>
+      <div><span>Server clock</span><strong>{check?.ok ? fmt(deviceNow + check.skew) : 'not checked'}</strong></div>
+      <div><span>Difference</span><strong>{check?.ok ? `${Math.round(check.skew / 60_000)} min` : '?'}</strong></div>
+    </div>
+  );
+}
+
 function ClockWarning({ skew }: { skew: number }) {
   const mins = Math.round(Math.abs(skew) / 60_000);
   const amount = mins >= 60 ? `${Math.round(mins / 6) / 10}h` : `${mins} min`;
@@ -682,6 +700,7 @@ function SettingsModal({ settings, onClose, onSave }: {
             <input className="input" type="time" step={900} value={dayStart} onChange={(e) => setDayStart(e.target.value)} />
           </label>
           <p className="sched-gcal-help">It's {fmtMinutes(now.minutes)} there right now.</p>
+          <ClockDiagnostics />
         </div>
         <div className="modal-foot">
           <span />

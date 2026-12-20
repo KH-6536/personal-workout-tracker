@@ -5445,3 +5445,15 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
   margin-bottom: 0.75rem;
 }
 .sched-desk-top .sched-clock-warn { margin: 0; }
+
+.sched-clock-diag {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  background: var(--bg-input);
+  border-radius: 8px;
+  padding: 0.6rem 0.75rem;
+}
+.sched-clock-diag div { display: flex; justify-content: space-between; gap: 1rem; }
+.sched-clock-diag span { color: var(--text-muted); }
+.sched-clock-diag strong { font-weight: 600; font-variant-numeric: tabular-nums; }
