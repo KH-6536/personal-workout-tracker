@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react';
 import { addDays, format, parseISO } from 'date-fns';
 import { useAuth } from '../hooks/useAuth';
@@ -8,6 +8,8 @@ import PhotoCaptureButtons from '../components/PhotoCaptureButtons';
 import ProgressPhotoSlots from '../components/ProgressPhotoSlots';
 import ProgressPhotoViewer from '../components/ProgressPhotoViewer';
 import LoadingSpinner from '../components/LoadingSpinner';
+import DailyNoteCard from '../components/DailyNoteCard';
+import { useDailyNotes } from '../hooks/useDailyNotes';
 import { PHOTO_POSES } from '../types/database';
 
 export default function ProgressPhotosPage() {
@@ -15,7 +17,11 @@ export default function ProgressPhotosPage() {
   const { user } = useAuth();
   const { photos, loading, savePhoto, saveSession, deletePhoto } = useProgressPhotos(user?.id);
   const [today] = useState(() => localYmd());
-  const [date, setDate] = useState(today);
+  const [params] = useSearchParams();
+  const asked = params.get('date');
+  const [date, setDate] = useState(asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) && asked <= today ? asked : today);
+  const { notes, loading: notesLoading, saveNote } = useDailyNotes(user?.id);
+  const noteFor = (d: string) => notes.find((n) => n.note_date === d);
   const [viewing, setViewing] = useState<PhotoWithUrl | null>(null);
 
   const shiftDate = (n: number) => {
@@ -23,8 +29,9 @@ export default function ProgressPhotosPage() {
     if (next <= today) setDate(next);
   };
 
-  // Group by day, newest first
-  const days = [...new Set(photos.map((p) => p.photo_date))].sort().reverse();
+  // Group by day, newest first (days with only a note count too)
+  const days = [...new Set([...photos.map((p) => p.photo_date), ...notes.map((n) => n.note_date)])].sort().reverse();
+  const photoDays = new Set(photos.map((p) => p.photo_date)).size;
 
   if (loading) return <LoadingSpinner message="Loading photos..." />;
 
@@ -35,7 +42,7 @@ export default function ProgressPhotosPage() {
           <ArrowLeft size={24} />
         </button>
         <div>
-          <p className="header-subtitle">{days.length} {days.length === 1 ? 'day' : 'days'} logged</p>
+          <p className="header-subtitle">{photoDays} {photoDays === 1 ? 'day' : 'days'} logged</p>
           <h1 className="header-title">Progress Photos</h1>
         </div>
       </div>
@@ -63,6 +70,16 @@ export default function ProgressPhotosPage() {
         onView={setViewing}
       />
 
+      {!notesLoading && (
+        <DailyNoteCard
+          key={date}
+          date={date}
+          note={noteFor(date)}
+          onSave={saveNote}
+          title={date === today ? "Today's notes" : `Notes for ${format(parseISO(date), 'MMM d')}`}
+        />
+      )}
+
       <h3 className="section-title" style={{ marginTop: '1.5rem' }}>History</h3>
       {days.length === 0 ? (
         <p className="empty-text">No photos yet. Take today's three above.</p>
@@ -86,6 +103,14 @@ export default function ProgressPhotosPage() {
                   );
                 })}
               </div>
+              {noteFor(d) && (
+                <button className="photo-history-note" onClick={() => setDate(d)}>
+                  {noteFor(d)!.tags.map((t) => (
+                    <span key={t} className="daily-note-chip">{t}</span>
+                  ))}
+                  {noteFor(d)!.body && <span className="photo-history-note-body">{noteFor(d)!.body}</span>}
+                </button>
+              )}
             </div>
           ))}
         </div>

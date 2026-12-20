@@ -375,3 +375,13 @@ export interface Task {
   created_at: string;
   updated_at: string;
 }
+
+export interface DailyNote {
+  id: string;
+  user_id: string;
+  note_date: string; // YYYY-MM-DD, local
+  body: string;
+  tags: string[];
+  created_at: string;
+  updated_at: string;
+}
