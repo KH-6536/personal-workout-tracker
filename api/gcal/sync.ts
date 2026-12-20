@@ -33,8 +33,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // or time zone setting being right. (Lives here to stay under Vercel's
   // function limit.)
   if (req.method === 'GET') {
+    // Also the current UTC offset of each requested zone, because some
+    // browsers (VPN/privacy extensions) convert time zones incorrectly.
     res.setHeader('Cache-Control', 'no-store, max-age=0');
-    return res.status(200).json({ now: Date.now() });
+    const now = Date.now();
+    const zones = String(req.query.tz ?? '').split(',').filter(Boolean).slice(0, 20);
+    const offsets: Record<string, { offset: number; abbr: string }> = {};
+    for (const zone of zones) {
+      try {
+        const parts = new Intl.DateTimeFormat('en-US', {
+          timeZone: zone, hour12: false, timeZoneName: 'short',
+          year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+        }).formatToParts(new Date(now));
+        const p: Record<string, string> = {};
+        for (const part of parts) p[part.type] = part.value;
+        const asUtc = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute), Number(p.second));
+        offsets[zone] = { offset: Math.round((asUtc - Math.floor(now / 1000) * 1000) / 60_000), abbr: p.timeZoneName ?? zone };
+      } catch { /* unknown zone: skip */ }
+    }
+    return res.status(200).json({ now, offsets });
   }
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 

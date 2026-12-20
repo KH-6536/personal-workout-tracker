@@ -88,21 +88,29 @@ export default function SchedulePage() {
   // Clock tick so the now-line moves and "today" rolls over at the day-start hour.
   const [clock, setClock] = useState(() => serverNow());
   const [clockSkew, setClockSkew] = useState(0);
+  const zonesKey = [...TZ_CHOICES.map((c) => c.tz), settings.timezone, Intl.DateTimeFormat().resolvedOptions().timeZone].join(',');
+  const initialToday = useRef<string | null>(null);
   useEffect(() => {
     let alive = true;
-    void syncServerClock().then((skew) => {
+    void syncServerClock(zonesKey.split(',')).then((skew) => {
       if (!alive) return;
       setClockSkew(skew);
-      setClock(serverNow());
+      const nowMs = serverNow();
+      setClock(nowMs);
+      // "Today" may have been worked out before the server's zone data arrived.
+      const fresh = scheduleToday(settings, new Date(nowMs));
+      setDateStr((d) => (d === initialToday.current ? fresh : d));
+      initialToday.current = fresh;
     });
     return () => { alive = false; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zonesKey]);
   useEffect(() => {
     // Browsers pause timers while the tab/app is in the background or the
     // computer sleeps, so also refresh the moment the page is visible again.
     const tick = () => setClock(serverNow());
     const resync = () => {
-      void syncServerClock().then((skew) => { setClockSkew(skew); setClock(serverNow()); });
+      void syncServerClock(zonesKeyRef.current.split(',')).then((skew) => { setClockSkew(skew); setClock(serverNow()); });
     };
     const id = window.setInterval(tick, 30_000);
     const onVisible = () => { if (document.visibilityState === 'visible') { tick(); resync(); } };
@@ -116,8 +124,11 @@ export default function SchedulePage() {
       window.removeEventListener('pageshow', tick);
     };
   }, []);
+  const zonesKeyRef = useRef(zonesKey);
+  useEffect(() => { zonesKeyRef.current = zonesKey; }, [zonesKey]);
   const today = scheduleToday(settings, new Date(clock));
   const [dateStr, setDateStr] = useState(today);
+  if (initialToday.current === null) initialToday.current = today;
   const isToday = dateStr === today;
   const nowZoned = zonedNow(settings.timezone, new Date(clock));
   const nowMin = isToday && nowZoned.date === dateStr ? nowZoned.minutes : null;

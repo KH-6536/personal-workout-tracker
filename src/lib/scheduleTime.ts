@@ -24,6 +24,11 @@ export function saveScheduleSettings(s: ScheduleSettings) {
 
 /** Wall clock in `timezone` right now: date (YYYY-MM-DD) and minutes since midnight. */
 export function zonedNow(timezone: string, at: Date = new Date(serverNow())): { date: string; minutes: number } {
+  const known = serverOffsets[timezone];
+  if (known) {
+    const d = new Date(at.getTime() + known.offset * 60_000);
+    return { date: d.toISOString().slice(0, 10), minutes: d.getUTCHours() * 60 + d.getUTCMinutes() };
+  }
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: timezone, hour12: false,
     year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -77,6 +82,7 @@ export function fmtMinutes(mins: number, compact = false): string {
 }
 
 export function tzShortName(timezone: string): string {
+  if (serverOffsets[timezone]) return serverOffsets[timezone].abbr;
   try {
     const part = new Intl.DateTimeFormat('en-US', { timeZone: timezone, timeZoneName: 'short' })
       .formatToParts(new Date()).find((p) => p.type === 'timeZoneName');
@@ -96,7 +102,12 @@ export function serverNow(): number {
 }
 
 /** Measures how far the device clock is from the server's. Returns the skew in ms. */
-export async function syncServerClock(): Promise<number> {
+// Current UTC offset (minutes) per zone, as computed by our server. Used
+// instead of the browser's own conversion, which some extensions break.
+const serverOffsets: Record<string, { offset: number; abbr: string }> = {};
+export function hasServerOffset(tz: string) { return !!serverOffsets[tz]; }
+
+export async function syncServerClock(zones: string[] = []): Promise<number> {
   const apply = (server: number, t0: number, t1: number) => {
     const skew = server - (t0 + t1) / 2;
     clockSkewMs = Math.abs(skew) > 5_000 ? skew : 0;
@@ -105,10 +116,12 @@ export async function syncServerClock(): Promise<number> {
   // 1) Our own API: never cached, millisecond precision.
   try {
     const t0 = Date.now();
-    const res = await fetch(`/api/gcal/sync?t=${t0}`, { cache: 'no-store' });
+    const tzq = encodeURIComponent([...new Set(zones)].join(','));
+    const res = await fetch(`/api/gcal/sync?t=${t0}&tz=${tzq}`, { cache: 'no-store' });
     const t1 = Date.now();
     if (res.ok) {
       const body = await res.json();
+      if (body?.offsets && typeof body.offsets === 'object') Object.assign(serverOffsets, body.offsets);
       if (typeof body?.now === 'number') { apply(body.now, t0, t1); return clockSkewMs; }
     }
   } catch { /* fall through */ }
@@ -141,6 +154,8 @@ export function wallToInstant(date: string, time: string, timezone: string): Dat
   const [Y, M, D] = date.split('-').map(Number);
   const [h, m, sec] = time.split(':').map(Number);
   const guess = Date.UTC(Y, M - 1, D, h, m, sec || 0);
+  const known = serverOffsets[timezone];
+  if (known) return new Date(guess - known.offset * 60_000);
   const offsetAt = (ms: number) => {
     const p: Record<string, string> = {};
     for (const part of new Intl.DateTimeFormat('en-US', {
