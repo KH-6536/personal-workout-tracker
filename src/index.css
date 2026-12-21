@@ -5648,3 +5648,11 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
   grid-template-columns: repeat(auto-fill, minmax(28px, 1fr));
   gap: 0.45rem;
 }
+.workout-sync {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  min-height: 0.9rem;
+  margin: 0.1rem 0 0;
+}
+.workout-sync--saved { color: var(--success, #22c55e); }
+.workout-sync--offline { color: var(--warning, #f59e0b); }

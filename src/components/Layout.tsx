@@ -1,11 +1,37 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { Home, Calendar, Layers, Heart, Utensils, LogOut, Dumbbell, CheckSquare, CalendarClock } from 'lucide-react';
+import { useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { peekWorkoutDraft, saveWorkoutDraft, markWorkoutDraftSynced } from '../lib/workoutDraft';
+import { queueWorkoutSave } from '../lib/workoutSync';
+
+/** A workout left unsaved (no signal, app killed) gets pushed to the database on the next app open. */
+function useFlushLeftoverWorkout(userId: string | undefined, onWorkoutPage: boolean) {
+  useEffect(() => {
+    if (!userId || onWorkoutPage) return;
+    const draft = peekWorkoutDraft();
+    if (!draft || (draft.syncedAt && draft.syncedAt === draft.updatedAt)) return;
+    let d = draft;
+    if (!d.sessionId) {
+      d = { ...d, sessionId: crypto.randomUUID() };
+      saveWorkoutDraft(d);
+    }
+    queueWorkoutSave({
+      sessionId: d.sessionId!,
+      userId,
+      templateId: d.templateId,
+      templateName: d.templateName,
+      startedAt: d.startedAt,
+      exercises: d.exercises,
+    }).then((ok) => ok && markWorkoutDraftSynced(d.updatedAt));
+  }, [userId, onWorkoutPage]);
+}
 
 export default function Layout() {
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
   const location = useLocation();
   const isWorkout = location.pathname.startsWith('/workout/');
+  useFlushLeftoverWorkout(user?.id, isWorkout);
 
   // Hide bottom nav during active workout for max screen real estate
   if (isWorkout) {

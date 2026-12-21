@@ -11,7 +11,8 @@ import { PRESET_EXERCISES, MUSCLE_GROUPS } from '../lib/exercises';
 import LoadingSpinner from '../components/LoadingSpinner';
 import RestTimer from '../components/RestTimer';
 import { format } from 'date-fns';
-import { loadWorkoutDraft, saveWorkoutDraft, clearWorkoutDraft, type WorkoutDraft } from '../lib/workoutDraft';
+import { loadWorkoutDraft, saveWorkoutDraft, clearWorkoutDraft, markWorkoutDraftSynced, type WorkoutDraft } from '../lib/workoutDraft';
+import { queueWorkoutSave } from '../lib/workoutSync';
 
 function generateId() {
   return Math.random().toString(36).substring(2, 11);
@@ -128,6 +129,11 @@ export default function ActiveWorkoutPage() {
     () => new Set(restored?.completedSetIds ?? [])
   );
   const [startedAt] = useState(() => restored?.startedAt ?? new Date().toISOString());
+  // The workout_sessions row this workout saves into, so autosaves update one entry.
+  const [sessionId] = useState(() => restored?.sessionId ?? crypto.randomUUID());
+  const [syncState, setSyncState] = useState<'idle' | 'saving' | 'saved' | 'offline'>(
+    () => (restored?.syncedAt && restored.syncedAt === restored.updatedAt ? 'saved' : 'idle')
+  );
   const [saving, setSaving] = useState(false);
   const [initialized, setInitialized] = useState(() => restored !== null);
   const [showTimer, setShowTimer] = useState(false);
@@ -149,26 +155,104 @@ export default function ActiveWorkoutPage() {
       other.completedSetIds.length > 0 ||
       other.exercises.some((ex) => ex.sets.some((s) => s.reps || s.weight));
     if (!hasProgress) return;
-    const discard = window.confirm(
-      `You have an unfinished ${other.templateName ?? 'workout'}. Discard it and start this one?`
+    const resume = window.confirm(
+      `You have an unfinished ${other.templateName ?? 'workout'} (already saved to your history).\n\nOK: go back to it\nCancel: start this one`
     );
-    if (!discard) navigate(`/workout/${other.templateId}`, { replace: true });
+    if (resume) navigate(`/workout/${other.templateId}`, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Persist every change so a killed/backgrounded app doesn't lose progress.
+  const lastUpdatedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!initialized || !templateId || finishedRef.current) return;
+    const updatedAt = new Date().toISOString();
+    lastUpdatedRef.current = updatedAt;
     saveWorkoutDraft({
+      sessionId,
+      syncedAt: null,
       templateId,
       templateName: template?.name ?? restored?.templateName ?? null,
       startedAt,
-      updatedAt: new Date().toISOString(),
+      updatedAt,
       exercises,
       completedSetIds: [...completedSets],
       collapsedExerciseIds: [...collapsedExercises],
     });
-  }, [initialized, templateId, template, restored, startedAt, exercises, completedSets, collapsedExercises]);
+  }, [initialized, templateId, template, restored, startedAt, exercises, completedSets, collapsedExercises, sessionId]);
+
+  // Also save to the database as you go, so a workout you never "Finish" still counts.
+  const latestRef = useRef({ exercises, templateName: template?.name ?? restored?.templateName ?? null });
+  useEffect(() => {
+    latestRef.current = { exercises, templateName: template?.name ?? restored?.templateName ?? null };
+  }, [exercises, template, restored]);
+  const dirtyRef = useRef(false);
+  const syncTimer = useRef<number | null>(null);
+
+  const syncNow = useCallback(async () => {
+    if (syncTimer.current) {
+      clearTimeout(syncTimer.current);
+      syncTimer.current = null;
+    }
+    if (!user || !dirtyRef.current) return true;
+    dirtyRef.current = false;
+    const stamp = lastUpdatedRef.current;
+    setSyncState('saving');
+    const ok = await queueWorkoutSave({
+      sessionId,
+      userId: user.id,
+      templateId: templateId ?? null,
+      templateName: latestRef.current.templateName,
+      startedAt,
+      exercises: latestRef.current.exercises,
+    });
+    if (ok) {
+      if (stamp) markWorkoutDraftSynced(stamp);
+      setSyncState(dirtyRef.current ? 'saving' : 'saved');
+    } else {
+      dirtyRef.current = true;
+      setSyncState('offline');
+    }
+    return ok;
+  }, [user, sessionId, templateId, startedAt]);
+
+  const firstRun = useRef(true);
+  useEffect(() => {
+    if (!initialized || finishedRef.current) return;
+    // A restored workout that was already saved doesn't need a resave on open.
+    if (firstRun.current) {
+      firstRun.current = false;
+      if (restored && !(restored.syncedAt && restored.syncedAt === restored.updatedAt)) {
+        dirtyRef.current = true;
+        syncNow();
+      }
+      return;
+    }
+    dirtyRef.current = true;
+    if (syncTimer.current) clearTimeout(syncTimer.current);
+    syncTimer.current = window.setTimeout(syncNow, 1500);
+  }, [exercises, initialized, restored, syncNow]);
+
+  // Save right away when the app is backgrounded or the connection comes back.
+  const syncNowRef = useRef(syncNow);
+  useEffect(() => {
+    syncNowRef.current = syncNow;
+  }, [syncNow]);
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') syncNowRef.current();
+    };
+    const onOnline = () => syncNowRef.current();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onOnline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onOnline);
+      window.removeEventListener('online', onOnline);
+      if (!finishedRef.current) syncNowRef.current();
+    };
+  }, []);
 
   useEffect(() => {
     if (!templateId) return;
@@ -403,48 +487,16 @@ export default function ActiveWorkoutPage() {
   const finishWorkout = async () => {
     if (!user) return;
     setSaving(true);
-
     try {
-      const { data: session, error: sessionError } = await supabase
-        .from('workout_sessions')
-        .insert({
-          user_id: user.id,
-          template_id: templateId || null,
-          template_name: template?.name || 'Custom Workout',
-          started_at: startedAt,
-          completed_at: new Date().toISOString(),
-        })
-        .select()
-        .single();
-
-      if (sessionError) throw sessionError;
-
-      const allSets = exercises.flatMap((ex) =>
-        ex.sets
-          .filter((s) => s.reps || s.weight)
-          .map((s) => ({
-            session_id: session.id,
-            exercise_id: s.exercise_id,
-            exercise_name: s.exercise_name,
-            set_number: s.set_number,
-            reps: s.reps ? parseInt(s.reps) : null,
-            weight: s.weight ? parseFloat(s.weight) : null,
-          }))
-      );
-
-      if (allSets.length > 0) {
-        const { error: setsError } = await supabase
-          .from('workout_sets')
-          .insert(allSets);
-        if (setsError) throw setsError;
-      }
-
+      dirtyRef.current = true;
+      const ok = await syncNow();
+      if (!ok) throw new Error('save failed');
       finishedRef.current = true;
       clearWorkoutDraft();
       navigate('/', { replace: true });
     } catch (err) {
       console.error('Error saving workout:', err);
-      alert('Failed to save workout. Please try again.');
+      alert('Failed to save workout. Your sets are kept on this phone, try again when you have signal.');
     } finally {
       setSaving(false);
     }
@@ -468,6 +520,9 @@ export default function ActiveWorkoutPage() {
           <div>
             <p className="workout-day-label">{dayName}'s Workout</p>
             <h1 className="workout-title">{template?.name || 'Workout'}</h1>
+            <p className={`workout-sync workout-sync--${syncState}`}>
+              {syncState === 'saving' ? 'Saving...' : syncState === 'saved' ? 'Saved to history' : syncState === 'offline' ? 'No signal, kept on this phone' : ''}
+            </p>
           </div>
         </div>
         <button
