@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
-import { RefreshCw, Unplug, Landmark, ShieldCheck, EyeOff, Eye } from 'lucide-react';
+import { RefreshCw, Unplug, Landmark, ShieldCheck, EyeOff, Eye, History } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { AppHeader } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
 import { useWise } from '../hooks/useWise';
 import {
-  categoryLabel, flowOf, fmtMoney, homeAmount, loadExcluded, monthsAgoIso, payee, saveExcluded, summarize,
+  categoryLabel, flowOf, fmtMoney, homeAmount, isOwnTransfer, loadExcluded, monthsAgoIso, ownNames, payee, saveExcluded, summarize,
   type FlowSide,
 } from '../lib/money';
 
@@ -22,7 +22,15 @@ export default function MoneyPage() {
   const [view, setView] = useState<View>('expense');
   const [txFilter, setTxFilter] = useState<TxFilter>('all');
   const [showAll, setShowAll] = useState(false);
-  const s = useMemo(() => summarize(w.transactions, excluded), [w.transactions, excluded]);
+  const [profileId, setProfileId] = useState<number | 'all'>('all');
+  const profiles = useMemo(() => w.status?.profiles ?? [], [w.status]);
+  const own = useMemo(() => ownNames(profiles), [profiles]);
+  const scoped = useMemo(
+    () => (profileId === 'all' ? w.transactions : w.transactions.filter((t) => t.profile_id === profileId)),
+    [w.transactions, profileId],
+  );
+  const balances = profileId === 'all' ? w.balances : w.balances.filter((b) => b.profile_id === profileId);
+  const s = useMemo(() => summarize(scoped, excluded, new Date(), 6, own), [scoped, excluded, own]);
 
   if (w.loading) return <div className="page"><AppHeader title="Money" /><p className="screen-muted">Loading…</p></div>;
   if (!w.status) return <div className="page"><AppHeader title="Money" subtitle="Income and expenses from Wise" /><ConnectCard w={w} /></div>;
@@ -41,20 +49,31 @@ export default function MoneyPage() {
   const maxDay = Math.max(1, ...s.days.map((d) => d.expense));
   const side: FlowSide = s[view];
 
-  const txs = w.transactions.filter((t) => {
-    const f = flowOf(t, excluded);
+  const txs = scoped.filter((t) => {
+    const f = flowOf(t, excluded, own);
     if (txFilter === 'all') return true;
     if (txFilter === 'hidden') return f === null;
     return f === txFilter;
   });
   const shown = showAll ? txs : txs.slice(0, 30);
-  const totalBalance = w.balances.reduce((sum, b) => sum + (b.amount_home ?? 0), 0);
+  const totalBalance = balances.reduce((sum, b) => sum + (b.amount_home ?? 0), 0);
 
   return (
     <div className="page money-page">
       <AppHeader title="Money" subtitle={w.status.profile_name ? `Wise · ${w.status.profile_name}` : 'Wise'} />
 
       {(w.error || w.status.last_error) && <div className="money-error">{w.error ?? w.status.last_error}</div>}
+
+      {profiles.length > 1 && (
+        <div className="money-seg money-profiles">
+          <button className={profileId === 'all' ? 'is-on' : ''} onClick={() => setProfileId('all')}>All accounts</button>
+          {profiles.map((p) => (
+            <button key={p.id} className={profileId === p.id ? 'is-on' : ''} onClick={() => setProfileId(p.id)}>
+              {p.type === 'BUSINESS' ? p.name ?? 'Business' : 'Personal'}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="money-tiles">
         <Tile label="Income" swatch="in" value={s.income.total} prev={s.income.lastMonthToDate} home={home} goodWhenUp />
@@ -132,16 +151,17 @@ export default function MoneyPage() {
         </div>
         {shown.length === 0 && <p className="screen-muted">Nothing here.</p>}
         {shown.map((t) => {
-          const f = flowOf(t, excluded);
+          const f = flowOf(t, excluded, own);
           const name = payee(t);
           const isHidden = excluded.has(name);
+          const isOwn = isOwnTransfer(t, own);
           return (
             <div key={t.reference} className={`screen-row money-tx ${f === null ? 'is-muted' : ''}`}>
               <div className="screen-row-main">
                 <span className="screen-row-name">{name}</span>
                 <span className="screen-row-app">
                   {format(new Date(t.occurred_at), 'MMM d, h:mm a')} · {categoryLabel(t)}
-                  {f === null && (isHidden ? ' · hidden by you' : ' · own money moved')}
+                  {f === null && (isHidden ? ' · hidden by you' : isOwn ? ' · your own account' : ' · own money moved')}
                 </span>
               </div>
               <span className={`money-tx-amt ${t.direction === 'in' ? 'is-in' : ''}`}>
@@ -159,28 +179,34 @@ export default function MoneyPage() {
         {txs.length > 30 && <button className="screen-more" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show less' : `Show all ${txs.length}`}</button>}
       </div>
 
-      {w.balances.length > 0 && (
-        <div className="screen-card">
-          <div className="screen-card-title">Balances <span className="screen-muted">≈ {fmtMoney(totalBalance, home, true)} total</span></div>
+      <div className="screen-card">
+        <div className="screen-card-title">Balances <span className="screen-muted">≈ {fmtMoney(totalBalance, home, true)} total</span></div>
+        {balances.length === 0 ? <p className="screen-muted">No balances found.</p> : (
           <div className="money-balances">
-            {w.balances.map((b) => (
-              <div key={b.balance_id} className="money-balance">
-                <span>{b.currency}</span>
-                <b>{fmtMoney(b.amount, b.currency)}</b>
-              </div>
-            ))}
+            {balances.map((b) => {
+              const prof = profiles.find((p) => p.id === b.profile_id);
+              return (
+                <div key={b.balance_id} className="money-balance">
+                  <span>{b.balance_type === 'SAVINGS' ? `${b.name ?? 'Jar'} · ` : ''}{b.currency}{profileId === 'all' && profiles.length > 1 && prof ? ` · ${prof.type === 'BUSINESS' ? 'Business' : 'Personal'}` : ''}</span>
+                  <b>{fmtMoney(b.amount, b.currency)}</b>
+                </div>
+              );
+            })}
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       <div className="screen-footer">
         <span className="screen-muted">
           {w.status.last_synced_at ? `Synced ${formatDistanceToNow(new Date(w.status.last_synced_at), { addSuffix: true })}` : 'Not synced yet'}
-          {' · '}conversions and top-ups from your own accounts aren't counted. Tap <EyeOff size={11} /> on a transaction to stop counting that payee.
+          {' · '}conversions, top-ups and transfers between your own accounts aren't counted. Tap <EyeOff size={11} /> on a transaction to stop counting that payee.
         </span>
         <div className="screen-footer-actions">
           <button className="btn btn-outline btn-small" onClick={() => w.sync(true)} disabled={w.syncing}>
             <RefreshCw size={14} className={w.syncing ? 'spin' : ''} /> {w.syncing ? 'Syncing…' : 'Sync now'}
+          </button>
+          <button className="btn btn-outline btn-small" onClick={() => w.sync(true, 365)} disabled={w.syncing} title="Pull the last 12 months again from Wise">
+            <History size={14} /> Re-pull 12 months
           </button>
           <select className="input money-currency" value={home} onChange={(e) => w.setCurrency(e.target.value)} disabled={w.syncing} aria-label="Show totals in">
             {[...new Set([home, ...CURRENCIES])].map((c) => <option key={c} value={c}>Totals in {c}</option>)}
@@ -254,7 +280,7 @@ function ConnectCard({ w }: { w: ReturnType<typeof useWise> }) {
           </label>
           <button className="btn btn-primary btn-small screen-setup-btn" disabled={w.syncing || token.trim().length < 20}
             onClick={async () => { if (await w.connect(token.trim(), home)) setToken(''); }}>
-            {w.syncing ? 'Connecting… (pulling 6 months)' : 'Connect'}
+            {w.syncing ? 'Connecting… (pulling 12 months)' : 'Connect'}
           </button>
           {w.error && <div className="money-error">{w.error}</div>}
         </li>

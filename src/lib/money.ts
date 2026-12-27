@@ -17,10 +17,23 @@ const kindOf = (t: WiseTransaction) => (t.kind ?? '').toUpperCase();
 
 export type Flow = 'income' | 'expense' | null;
 
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** Names that are you: your Wise profiles (personal and business). Money to/from them isn't income or spending. */
+export function ownNames(profiles: { name: string | null }[] | null | undefined): Set<string> {
+  return new Set((profiles ?? []).map((p) => p.name).filter((n): n is string => !!n).map(norm));
+}
+
+/** True when the money went to or came from one of your own accounts. */
+export function isOwnTransfer(t: WiseTransaction, own: Set<string>) {
+  return !!t.merchant && own.has(norm(t.merchant));
+}
+
 /** Which side a transaction counts on, or null if it's internal / excluded. */
-export function flowOf(t: WiseTransaction, excluded: Set<string>): Flow {
+export function flowOf(t: WiseTransaction, excluded: Set<string>, own: Set<string> = new Set()): Flow {
   if (INTERNAL.has(kindOf(t))) return null;
   if (excluded.has(payee(t))) return null;
+  if (isOwnTransfer(t, own)) return null;
   if (t.direction === 'out') return 'expense';
   return TOP_UP.has(kindOf(t)) ? null : 'income';
 }
@@ -73,7 +86,9 @@ export interface MonthSummary {
   months: { label: string; income: number; expense: number; current: boolean }[];
 }
 
-export function summarize(txs: WiseTransaction[], excluded: Set<string>, now = new Date(), monthsBack = 6): MonthSummary {
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function summarize(txs: WiseTransaction[], excluded: Set<string>, now = new Date(), monthsBack = 6, own: Set<string> = new Set()): MonthSummary {
   const y = now.getFullYear();
   const m = now.getMonth();
   const daysIn = new Date(y, m + 1, 0).getDate();
@@ -82,14 +97,14 @@ export function summarize(txs: WiseTransaction[], excluded: Set<string>, now = n
   const curKey = ymKey(now);
   const months = Array.from({ length: monthsBack }, (_, i) => {
     const d = new Date(y, m - (monthsBack - 1 - i), 1);
-    return { key: ymKey(d), label: d.toLocaleDateString('en-US', { month: 'short' }), income: 0, expense: 0, current: i === monthsBack - 1 };
+    return { key: ymKey(d), label: MONTHS[d.getMonth()], income: 0, expense: 0, current: i === monthsBack - 1 };
   });
   const monthIdx = new Map(months.map((x, i) => [x.key, i]));
   const side = () => ({ total: 0, lastMonthToDate: 0, cat: new Map<string, number>(), pay: new Map<string, number>(), today: 0 });
   const acc = { income: side(), expense: side() };
 
   for (const t of txs) {
-    const f = flowOf(t, excluded);
+    const f = flowOf(t, excluded, own);
     if (!f) continue;
     const d = new Date(t.occurred_at);
     const v = homeAmount(t);

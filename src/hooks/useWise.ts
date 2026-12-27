@@ -29,7 +29,7 @@ export function useWise(userId: string | undefined, sinceIso: string) {
     if (!userId) return;
     const [s, b, t] = await Promise.all([
       supabase.rpc('wise_status'),
-      supabase.from('wise_balances').select('balance_id, currency, amount, amount_home').eq('user_id', userId),
+      supabase.from('wise_balances').select('balance_id, profile_id, balance_type, name, currency, amount, amount_home').eq('user_id', userId),
       supabase.from('wise_transactions').select('*').eq('user_id', userId).gte('occurred_at', sinceIso).order('occurred_at', { ascending: false }).limit(2000),
     ]);
     const st = (s.data as WiseStatus[] | null)?.[0] ?? null;
@@ -40,11 +40,11 @@ export function useWise(userId: string | undefined, sinceIso: string) {
     return st;
   }, [userId, sinceIso]);
 
-  const sync = useCallback(async (force = false) => {
+  const sync = useCallback(async (force = false, days?: number) => {
     setSyncing(true);
     setError(null);
     try {
-      await callWise({ action: 'sync', force });
+      await callWise({ action: 'sync', force, days });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

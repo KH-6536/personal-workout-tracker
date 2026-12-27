@@ -31,13 +31,17 @@ async function wise(token: string, path: string) {
 // deno-lint-ignore no-explicit-any
 type Any = any;
 
-async function pickProfile(token: string) {
+interface Profile { id: number; type: string; name: string | null }
+
+async function listProfiles(token: string): Promise<Profile[]> {
   const profiles: Any[] = await wise(token, '/v2/profiles');
   if (!Array.isArray(profiles) || profiles.length === 0) throw new WiseError('No Wise profile found for this token.');
-  const p = profiles.find((x) => String(x.type).toUpperCase() === 'PERSONAL') ?? profiles[0];
-  const name = p.fullName ?? p.details?.name
-    ?? [p.details?.firstName, p.details?.lastName].filter(Boolean).join(' ') ?? null;
-  return { id: Number(p.id), name: name || null };
+  return profiles.map((p) => ({
+    id: Number(p.id),
+    type: String(p.type ?? '').toUpperCase(),
+    name: (p.fullName ?? p.details?.name ?? p.businessName ?? p.details?.businessName
+      ?? [p.details?.firstName, p.details?.lastName].filter(Boolean).join(' ')) || null,
+  })).sort((a, b) => (a.type === 'PERSONAL' ? -1 : 0) - (b.type === 'PERSONAL' ? -1 : 0));
 }
 
 async function rateTo(token: string, from: string, to: string, cache: Map<string, number>) {
@@ -59,62 +63,73 @@ async function sync(admin: Any, userId: string, conn: Any, days: number) {
   const home = (conn.home_currency as string) || 'CAD';
   const rates = new Map<string, number>();
   const now = new Date();
-
-  const balances: Any[] = await wise(token, `/v4/profiles/${conn.profile_id}/balances?types=STANDARD`);
-  const balRows = [];
-  for (const b of balances ?? []) {
-    const amt = Number(b.amount?.value ?? 0);
-    const r = await rateTo(token, b.currency, home, rates);
-    balRows.push({
-      user_id: userId, balance_id: Number(b.id), currency: b.currency, amount: amt,
-      amount_home: Number.isFinite(r) ? amt * r : null, updated_at: now.toISOString(),
-    });
-  }
-  await admin.from('wise_balances').delete().eq('user_id', userId);
-  if (balRows.length) await admin.from('wise_balances').insert(balRows);
+  const profiles: Profile[] = Array.isArray(conn.profiles) && conn.profiles.length ? conn.profiles : await listProfiles(token);
 
   const since = conn.last_synced_at && days <= 0
     ? new Date(new Date(conn.last_synced_at).getTime() - 3 * 86_400_000)
-    : new Date(now.getTime() - Math.max(days, 1) * 86_400_000);
+    : new Date(now.getTime() - Math.min(Math.max(days, 1), 460) * 86_400_000);
 
+  const balRows = [];
   let count = 0;
-  for (const b of balances ?? []) {
-    const q = new URLSearchParams({
-      currency: b.currency, intervalStart: since.toISOString(), intervalEnd: now.toISOString(), type: 'COMPACT',
-    });
-    const st: Any = await wise(token, `/v1/profiles/${conn.profile_id}/balance-statements/${b.id}/statement.json?${q}`);
-    const rows = [];
-    for (const t of st?.transactions ?? []) {
-      const value = Number(t.amount?.value ?? 0);
-      const currency = t.amount?.currency ?? b.currency;
-      const out = String(t.type).toUpperCase() === 'DEBIT' || value < 0;
-      const amount = Math.abs(value);
-      const r = await rateTo(token, currency, home, rates);
-      const d = t.details ?? {};
-      const ref = t.referenceNumber ?? `${t.date}-${value}-${currency}`;
-      rows.push({
-        user_id: userId,
-        reference: String(ref),
-        occurred_at: t.date,
-        direction: out ? 'out' : 'in',
-        kind: d.type ?? null,
-        amount,
-        currency,
-        amount_home: Number.isFinite(r) ? amount * r : null,
-        fees: Math.abs(Number(t.totalFees?.value ?? 0)),
-        description: (d.description ?? '').slice(0, 300) || null,
-        merchant: (d.merchant?.name ?? d.recipient?.name ?? d.senderName ?? null)?.slice?.(0, 200) ?? null,
-        category: d.merchant?.category ?? d.category ?? null,
+  for (const prof of profiles) {
+    const balances: Any[] = await wise(token, `/v4/profiles/${prof.id}/balances?types=STANDARD,SAVINGS`);
+    for (const b of balances ?? []) {
+      const amt = Number(b.amount?.value ?? 0);
+      const r = await rateTo(token, b.currency, home, rates);
+      balRows.push({
+        user_id: userId, balance_id: Number(b.id), profile_id: prof.id, balance_type: b.type ?? null,
+        name: b.name ?? null, currency: b.currency, amount: amt,
+        amount_home: Number.isFinite(r) ? amt * r : null, updated_at: now.toISOString(),
       });
     }
-    if (rows.length) {
-      const { error } = await admin.from('wise_transactions').upsert(rows, { onConflict: 'user_id,reference' });
-      if (error) throw new WiseError(`Saving transactions failed: ${error.message}`, 500);
-      count += rows.length;
+
+    for (const b of balances ?? []) {
+      const q = new URLSearchParams({
+        currency: b.currency, intervalStart: since.toISOString(), intervalEnd: now.toISOString(), type: 'COMPACT',
+      });
+      let st: Any;
+      try {
+        st = await wise(token, `/v1/profiles/${prof.id}/balance-statements/${b.id}/statement.json?${q}`);
+      } catch (e) {
+        if (String(b.type).toUpperCase() === 'SAVINGS') continue; // jar history isn't always available; keep going
+        throw e;
+      }
+      const rows = [];
+      for (const t of st?.transactions ?? []) {
+        const value = Number(t.amount?.value ?? 0);
+        const currency = t.amount?.currency ?? b.currency;
+        const out = String(t.type).toUpperCase() === 'DEBIT' || value < 0;
+        const amount = Math.abs(value);
+        const r = await rateTo(token, currency, home, rates);
+        const d = t.details ?? {};
+        const ref = t.referenceNumber ?? `${t.date}-${value}-${currency}`;
+        rows.push({
+          user_id: userId,
+          profile_id: prof.id,
+          reference: `${String(ref)}:${b.id}`,
+          occurred_at: t.date,
+          direction: out ? 'out' : 'in',
+          kind: d.type ?? null,
+          amount,
+          currency,
+          amount_home: Number.isFinite(r) ? amount * r : null,
+          fees: Math.abs(Number(t.totalFees?.value ?? 0)),
+          description: (d.description ?? '').slice(0, 300) || null,
+          merchant: (d.merchant?.name ?? d.recipient?.name ?? d.senderName ?? null)?.slice?.(0, 200) ?? null,
+          category: d.merchant?.category ?? d.category ?? null,
+        });
+      }
+      if (rows.length) {
+        const { error } = await admin.from('wise_transactions').upsert(rows, { onConflict: 'user_id,reference' });
+        if (error) throw new WiseError(`Saving transactions failed: ${error.message}`, 500);
+        count += rows.length;
+      }
     }
   }
-  await admin.from('wise_connections').update({ last_synced_at: now.toISOString(), last_error: null }).eq('user_id', userId);
-  return { balances: balRows.length, transactions: count };
+  await admin.from('wise_balances').delete().eq('user_id', userId);
+  if (balRows.length) await admin.from('wise_balances').insert(balRows);
+  await admin.from('wise_connections').update({ last_synced_at: now.toISOString(), last_error: null, profiles }).eq('user_id', userId);
+  return { profiles: profiles.length, balances: balRows.length, transactions: count };
 }
 
 Deno.serve(async (req) => {
@@ -136,12 +151,13 @@ Deno.serve(async (req) => {
     if (action === 'connect') {
       const token = String(body.token ?? '').trim();
       if (!/^[A-Za-z0-9-]{20,100}$/.test(token)) throw new WiseError('That doesn\'t look like a Wise API token.');
-      const profile = await pickProfile(token);
+      const profiles = await listProfiles(token);
+      const profile = profiles[0];
       const home = /^[A-Z]{3}$/.test(body.home_currency ?? '') ? body.home_currency : 'CAD';
-      const conn = { user_id: user.id, api_token: token, profile_id: profile.id, profile_name: profile.name, home_currency: home, last_error: null, last_synced_at: null };
+      const conn = { user_id: user.id, api_token: token, profile_id: profile.id, profile_name: profile.name, home_currency: home, last_error: null, last_synced_at: null, profiles };
       const { error } = await admin.from('wise_connections').upsert(conn);
       if (error) throw new WiseError(`Saving the connection failed: ${error.message}`, 500);
-      const result = await sync(admin, user.id, conn, 180);
+      const result = await sync(admin, user.id, conn, 365);
       return json({ ok: true, profile: profile.name, ...result });
     }
 
@@ -162,6 +178,14 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'sync') {
+      // Upgrade from the personal-profile-only version, or an explicit re-pull: fetch profiles again and backfill.
+      const needsBackfill = !Array.isArray(conn.profiles) || conn.profiles.length === 0;
+      const backfillDays = Number(body.days) > 0 ? Number(body.days) : needsBackfill ? 365 : 0;
+      if (backfillDays > 0) {
+        await admin.from('wise_transactions').delete().eq('user_id', user.id).is('profile_id', null);
+        const result = await sync(admin, user.id, { ...conn, profiles: await listProfiles(conn.api_token) }, backfillDays);
+        return json({ ok: true, backfilled: backfillDays, ...result });
+      }
       const fresh = conn.last_synced_at && Date.now() - new Date(conn.last_synced_at).getTime() < 10 * 60_000;
       if (fresh && !body.force) return json({ ok: true, skipped: true });
       const result = await sync(admin, user.id, conn, 0);

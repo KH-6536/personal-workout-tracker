@@ -421,15 +421,20 @@ export interface WiseStatus {
   last_synced_at: string | null;
   last_error: string | null;
   connected_at: string;
+  profiles: { id: number; type: string; name: string | null }[] | null;
 }
 export interface WiseBalance {
   balance_id: number;
+  profile_id: number | null;
+  balance_type: string | null;
+  name: string | null;
   currency: string;
   amount: number;
   amount_home: number | null;
 }
 export interface WiseTransaction {
   reference: string;
+  profile_id: number | null;
   occurred_at: string;
   direction: 'in' | 'out';
   kind: string | null;

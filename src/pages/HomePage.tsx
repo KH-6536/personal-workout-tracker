@@ -6,7 +6,7 @@ import { useSchedule } from '../hooks/useSchedule';
 import { useWorkoutHistory } from '../hooks/useWorkoutHistory';
 import { useTemplates, useTemplateExercises } from '../hooks/useTemplates';
 import { useWise } from '../hooks/useWise';
-import { fmtMoney, loadExcluded, monthsAgoIso, summarize } from '../lib/money';
+import { fmtMoney, loadExcluded, monthsAgoIso, ownNames, summarize } from '../lib/money';
 import { useHealthMetrics } from '../hooks/useHealthMetrics';
 import { useNutritionGoals, useFoodLogs } from '../hooks/useNutrition';
 import { useHabits, useHabitLogs, useRizeDaily } from '../hooks/useHabits';
@@ -121,7 +121,7 @@ export default function HomePage() {
   const fatTarget = goals?.fat_g ?? 80;
   const mealsLogged = (['breakfast', 'lunch', 'dinner', 'snack'] as MealType[]).filter((mt) => dailySummary.meals[mt].length > 0).length;
 
-  const money = summarize(wise.transactions, excluded, today, 2);
+  const money = summarize(wise.transactions, excluded, today, 2, ownNames(wise.status?.profiles));
   const home = wise.status?.home_currency ?? 'CAD';
   const net = money.income.total - money.expense.total;
 
