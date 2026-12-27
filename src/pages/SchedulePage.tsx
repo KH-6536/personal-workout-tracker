@@ -13,7 +13,9 @@ import { AppHeader } from '../components/Layout';
 import LoadingSpinner from '../components/LoadingSpinner';
 import DayGrid from '../components/schedule/DayGrid';
 import { TaskPanel, TaskModal, LabelsModal, StatusButton } from '../components/schedule/Tasks';
-import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task } from '../types/database';
+import { PinnedProject, ProjectModal, type ProjectFilter } from '../components/schedule/Projects';
+import { useSearchParams } from 'react-router-dom';
+import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task, Project } from '../types/database';
 import { format, formatDistanceToNow } from 'date-fns';
 import {
   loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
@@ -41,6 +43,7 @@ const CAL_COLORS = ['#3b82f6', '#22c55e', '#f97316', '#a855f7', '#ec4899', '#14b
 const MINE = 'mine'; // filter key for blocks you created yourself
 const HIDDEN_KEY = 'scheduleHiddenCalendars';
 const DESK_VIEW_KEY = 'scheduleDeskView';
+const PROJECT_FILTER_KEY = 'taskProjectFilter';
 const SYNC_EVERY_MS = 3 * 60_000;
 
 function loadHidden(): Set<string> {
@@ -165,7 +168,20 @@ export default function SchedulePage() {
   const [deskView, setDeskView] = useState<'plan' | 'board'>(
     () => (localStorage.getItem(DESK_VIEW_KEY) === 'board' ? 'board' : 'plan'),
   );
-  const [mobileTab, setMobileTab] = useState<'timeline' | 'tasks'>('timeline');
+  // Links from the dashboard: /schedule?tasks=1&project=<id> or &newProject=1
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mobileTab, setMobileTab] = useState<'timeline' | 'tasks'>(() => (searchParams.get('tasks') ? 'tasks' : 'timeline'));
+  const [projectFilter, setProjectFilterState] = useState<ProjectFilter>(
+    () => searchParams.get('project') ?? localStorage.getItem(PROJECT_FILTER_KEY) ?? 'all',
+  );
+  const [editingProject, setEditingProject] = useState<Project | 'new' | null>(() => (searchParams.get('newProject') ? 'new' : null));
+  useEffect(() => {
+    if (searchParams.toString()) setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+  const setProjectFilter = (f: ProjectFilter) => {
+    setProjectFilterState(f);
+    localStorage.setItem(PROJECT_FILTER_KEY, f);
+  };
   // Track the id of a block that was JUST completed so we can show the reward burst.
   const [celebratingId, setCelebratingId] = useState<string | null>(null);
 
@@ -277,9 +293,44 @@ export default function SchedulePage() {
     };
   }, [dateStr, runSync]);
 
-  const addTask = (title: string, labelId: string | null) => {
-    void tk.addTask({ title, label_id: labelId });
+  const addTask = (title: string, labelId: string | null, projectId: string | null) => {
+    void tk.addTask({ title, label_id: labelId, project_id: projectId });
   };
+
+  // A filter pointing at a deleted project falls back to all tasks.
+  const effectiveFilter: ProjectFilter =
+    projectFilter === 'all' || projectFilter === 'none' || tk.loading || tk.projects.some((p) => p.id === projectFilter)
+      ? projectFilter : 'all';
+  const pinnedProject = tk.projects.find((p) => p.pinned && p.status === 'active');
+  const taskPanelProps = {
+    tasks: tk.tasks,
+    labels: tk.labels,
+    projects: tk.projects,
+    projectFilter: effectiveFilter,
+    onProjectFilter: setProjectFilter,
+    onNewProject: () => setEditingProject('new'),
+    onEditProject: (p: Project) => setEditingProject(p),
+    onUpdateProject: (id: string, patch: Parameters<typeof tk.updateProject>[1]) => { void tk.updateProject(id, patch); },
+    today,
+    onAdd: addTask,
+    onUpdate: tk.updateTask,
+    onOpen: setEditingTask,
+    onManageLabels: () => setShowLabels(true),
+  };
+  const pinnedCard = !tk.loading && (
+    <PinnedProject
+      project={pinnedProject}
+      tasks={tk.tasks}
+      today={today}
+      compact
+      onUpdateTask={(id, patch) => { void tk.updateTask(id, patch); }}
+      onOpen={() => {
+        if (pinnedProject) setProjectFilter(pinnedProject.id);
+        else setEditingProject('new');
+        if (!isDesktop) setMobileTab('tasks');
+      }}
+    />
+  );
 
   const dropTask = (id: string, start: number, duration: number) => {
     void tk.updateTask(id, {
@@ -352,6 +403,8 @@ export default function SchedulePage() {
             </div>
           </div>
 
+          {pinnedCard}
+
           {deskView === 'plan' ? (
             <div className="sched-desk-cols">
               <aside className="sched-desk-inbox">
@@ -360,13 +413,7 @@ export default function SchedulePage() {
                   <span>{tk.tasks.filter((t) => t.status !== 'done').length} open</span>
                 </div>
                 <TaskPanel
-                  tasks={tk.tasks}
-                  labels={tk.labels}
-                  today={today}
-                  onAdd={addTask}
-                  onUpdate={tk.updateTask}
-                  onOpen={setEditingTask}
-                  onManageLabels={() => setShowLabels(true)}
+                  {...taskPanelProps}
                   draggable
                 />
               </aside>
@@ -395,13 +442,7 @@ export default function SchedulePage() {
             </div>
           ) : (
             <TaskPanel
-              tasks={tk.tasks}
-              labels={tk.labels}
-              today={today}
-              onAdd={addTask}
-              onUpdate={tk.updateTask}
-              onOpen={setEditingTask}
-              onManageLabels={() => setShowLabels(true)}
+                  {...taskPanelProps}
               draggable
               board
             />
@@ -410,6 +451,7 @@ export default function SchedulePage() {
       ) : (
         <>
           <AppHeader title="Schedule" subtitle="Time blocks" />
+          {pinnedCard}
           {dateNav}
           {Math.abs(clockSkew) > 120_000 && <ClockWarning skew={clockSkew} />}
 
@@ -422,13 +464,7 @@ export default function SchedulePage() {
 
           {mobileTab === 'tasks' ? (
             <TaskPanel
-              tasks={tk.tasks}
-              labels={tk.labels}
-              today={today}
-              onAdd={addTask}
-              onUpdate={tk.updateTask}
-              onOpen={setEditingTask}
-              onManageLabels={() => setShowLabels(true)}
+                  {...taskPanelProps}
               draggable={false}
             />
           ) : (
@@ -535,10 +571,34 @@ export default function SchedulePage() {
         <TaskModal
           task={editingTask}
           labels={tk.labels}
+          projects={tk.projects}
           defaultDate={dateStr}
           onClose={() => setEditingTask(null)}
           onSave={(patch) => { void tk.updateTask(editingTask.id, patch); setEditingTask(null); }}
           onDelete={() => { void tk.deleteTask(editingTask.id); setEditingTask(null); }}
+        />
+      )}
+
+      {editingProject && (
+        <ProjectModal
+          project={editingProject === 'new' ? null : editingProject}
+          today={today}
+          hasPinned={!!pinnedProject}
+          onClose={() => setEditingProject(null)}
+          onSave={async (input) => {
+            if (editingProject === 'new') {
+              const p = await tk.addProject(input);
+              if (p) setProjectFilter(p.id);
+            } else {
+              await tk.updateProject(editingProject.id, input);
+            }
+            setEditingProject(null);
+          }}
+          onDelete={editingProject === 'new' ? undefined : (withTasks) => {
+            void tk.deleteProject(editingProject.id, withTasks);
+            setProjectFilter('all');
+            setEditingProject(null);
+          }}
         />
       )}
 

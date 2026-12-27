@@ -9,6 +9,9 @@ import { useHealthMetrics } from '../hooks/useHealthMetrics';
 import { useNutritionGoals, useFoodLogs } from '../hooks/useNutrition';
 import { useHabits, useHabitLogs, useRizeDaily } from '../hooks/useHabits';
 import { AppHeader } from '../components/Layout';
+import { useTasks } from '../hooks/useTasks';
+import { PinnedProject } from '../components/schedule/Projects';
+import { loadScheduleSettings, scheduleToday } from '../lib/scheduleTime';
 import LoadingSpinner from '../components/LoadingSpinner';
 import { DAY_NAMES, MEAL_LABELS, type DayOfWeek, type MealType } from '../types/database';
 import { format } from 'date-fns';
@@ -88,6 +91,10 @@ export default function HomePage() {
   const { getDate: getRize } = useRizeDaily(user?.id, yesterdayLocal, yesterdayLocal);
   const rizeYesterday = getRize(yesterdayLocal);
 
+  const tk = useTasks(user?.id);
+  const [scheduleDay] = useState(() => scheduleToday(loadScheduleSettings()));
+  const pinnedProject = tk.projects.find((p) => p.pinned && p.status === 'active');
+
   const navigate = useNavigate();
   const [draft, setDraft] = useState(loadWorkoutDraft);
   const weightUnit = getWeightUnit();
@@ -127,6 +134,15 @@ export default function HomePage() {
   return (
     <div className="page">
       <AppHeader title="Dashboard" subtitle={format(today, 'EEEE, MMMM d')} />
+
+      {!tk.loading && (
+        <PinnedProject
+          project={pinnedProject}
+          tasks={tk.tasks}
+          today={scheduleDay}
+          onUpdateTask={(id, patch) => { void tk.updateTask(id, patch); }}
+        />
+      )}
 
       {/* Unfinished workout (e.g. the app was closed mid-session) */}
       {draft && (() => {

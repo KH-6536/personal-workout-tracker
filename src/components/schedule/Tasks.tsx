@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Plus, X, Trash2, Check, Tag, ChevronDown, ChevronRight, Clock, GripVertical, CalendarX } from 'lucide-react';
 import { format } from 'date-fns';
-import type { Task, TaskLabel, TaskStatus } from '../../types/database';
+import type { Project, Task, TaskLabel, TaskStatus } from '../../types/database';
 import { TASK_STATUSES } from '../../types/database';
-import type { TaskInput } from '../../hooks/useTasks';
+import type { ProjectInput, TaskInput } from '../../hooks/useTasks';
+import { ProjectBar, ProjectHeader, type ProjectFilter } from './Projects';
 import { dateForLabel, fmtMinutes, toMinutes } from '../../lib/scheduleTime';
 import { drag } from './dragState';
 import { LABEL_COLORS, sortTasks } from './taskUtils';
@@ -36,9 +37,10 @@ export function StatusButton({ status, color, onClick, size = 20 }: {
 // ============================================
 // TaskCard
 // ============================================
-export function TaskCard({ task, label, today, onOpen, onUpdate, draggable }: {
+export function TaskCard({ task, label, project, today, onOpen, onUpdate, draggable }: {
   task: Task;
   label: TaskLabel | undefined;
+  project?: Project;
   today: string;
   onOpen: () => void;
   onUpdate: (patch: TaskInput) => void;
@@ -72,8 +74,9 @@ export function TaskCard({ task, label, today, onOpen, onUpdate, draggable }: {
       <StatusButton status={task.status} color={color} onClick={() => onUpdate({ status: NEXT_STATUS[task.status] })} />
       <div className="task-card-body">
         <div className="task-card-title">{task.title}</div>
-        {(label || when) && (
+        {(label || when || project) && (
           <div className="task-card-meta">
+            {project && <span className="task-project-pill" style={{ '--proj-color': project.color } as React.CSSProperties}>{project.name}</span>}
             {label && <span className="task-label-pill" style={{ '--task-color': color } as React.CSSProperties}>{label.name}</span>}
             {when && <span className="task-when"><Clock size={11} /> {when}</span>}
           </div>
@@ -86,11 +89,12 @@ export function TaskCard({ task, label, today, onOpen, onUpdate, draggable }: {
 // ============================================
 // StatusSection — one status group; also a drop target to change status
 // ============================================
-function StatusSection({ status, title, tasks, labelsById, today, collapsed, onToggleCollapsed, onOpen, onUpdate, draggable, board }: {
+function StatusSection({ status, title, tasks, labelsById, projectsById, today, collapsed, onToggleCollapsed, onOpen, onUpdate, draggable, board }: {
   status: TaskStatus;
   title: string;
   tasks: Task[];
   labelsById: Map<string, TaskLabel>;
+  projectsById: Map<string, Project> | null;
   today: string;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -131,6 +135,7 @@ function StatusSection({ status, title, tasks, labelsById, today, collapsed, onT
               key={t.id}
               task={t}
               label={t.label_id ? labelsById.get(t.label_id) : undefined}
+              project={projectsById && t.project_id ? projectsById.get(t.project_id) : undefined}
               today={today}
               onOpen={() => onOpen(t)}
               onUpdate={(patch) => onUpdate(t.id, patch)}
@@ -147,11 +152,20 @@ function StatusSection({ status, title, tasks, labelsById, today, collapsed, onT
 // ============================================
 // TaskPanel — quick add, label filter, and status groups (list or board)
 // ============================================
-export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onManageLabels, draggable, board }: {
+export function TaskPanel({
+  tasks, labels, projects, projectFilter, onProjectFilter, onNewProject, onEditProject, onUpdateProject,
+  today, onAdd, onUpdate, onOpen, onManageLabels, draggable, board,
+}: {
   tasks: Task[];
   labels: TaskLabel[];
+  projects: Project[];
+  projectFilter: ProjectFilter;
+  onProjectFilter: (f: ProjectFilter) => void;
+  onNewProject: () => void;
+  onEditProject: (p: Project) => void;
+  onUpdateProject: (id: string, patch: ProjectInput) => void;
   today: string;
-  onAdd: (title: string, labelId: string | null) => void;
+  onAdd: (title: string, labelId: string | null, projectId: string | null) => void;
   onUpdate: (id: string, patch: TaskInput) => void;
   onOpen: (t: Task) => void;
   onManageLabels: () => void;
@@ -159,6 +173,11 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
   board?: boolean;
 }) {
   const labelsById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const selectedProject = projectFilter !== 'all' && projectFilter !== 'none' ? projectsById.get(projectFilter) : undefined;
+  const inProject = projectFilter === 'all'
+    ? tasks
+    : tasks.filter((t) => (projectFilter === 'none' ? !t.project_id : t.project_id === projectFilter));
   const [filter, setFilter] = useState<string | null>(() => localStorage.getItem(FILTER_KEY));
   const [draft, setDraft] = useState('');
   const defaultLabel = labels.find((l) => l.name.toLowerCase() === 'normal')?.id ?? null;
@@ -173,13 +192,14 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
     else localStorage.removeItem(FILTER_KEY);
   };
 
-  const visible = sortTasks(filter ? tasks.filter((t) => t.label_id === filter) : tasks, labels);
+  const visible = sortTasks(filter ? inProject.filter((t) => t.label_id === filter) : inProject, labels);
   const byStatus = (s: TaskStatus) => {
     const list = visible.filter((t) => t.status === s);
     // Most recently finished first, and only the last 2 weeks in the list.
     if (s === 'done') {
       return list
-        .filter((t) => !t.completed_at || new Date(t.completed_at).getTime() > doneCutoff)
+        // Inside a project, show all of its finished tasks; elsewhere only the last 2 weeks.
+        .filter((t) => selectedProject || !t.completed_at || new Date(t.completed_at).getTime() > doneCutoff)
         .sort((a, b) => (b.completed_at ?? '').localeCompare(a.completed_at ?? ''));
     }
     return list;
@@ -188,7 +208,7 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
   const submit = () => {
     const title = draft.trim();
     if (!title) return;
-    onAdd(title, chosenLabel);
+    onAdd(title, chosenLabel, selectedProject?.id ?? null);
     setDraft('');
     setNewLabel(undefined);
   };
@@ -197,10 +217,20 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
 
   return (
     <div className={`task-panel ${board ? 'is-board' : ''}`}>
+      <ProjectBar projects={projects} tasks={tasks} filter={projectFilter} onFilter={onProjectFilter} onNew={onNewProject} />
+      {selectedProject && (
+        <ProjectHeader
+          project={selectedProject}
+          tasks={tasks}
+          today={today}
+          onEdit={() => onEditProject(selectedProject)}
+          onUpdate={(patch) => onUpdateProject(selectedProject.id, patch)}
+        />
+      )}
       <div className="task-add">
         <input
           className="task-add-input"
-          placeholder="Add a task, press Enter"
+          placeholder={selectedProject ? `Add a task to ${selectedProject.name}` : 'Add a task, press Enter'}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
@@ -235,7 +265,7 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
             onClick={() => setFilterSaved(filter === l.id ? null : l.id)}
           >
             <span className="task-filter-dot" />{l.name}
-            <span className="task-filter-n">{tasks.filter((t) => t.label_id === l.id && t.status !== 'done').length}</span>
+            <span className="task-filter-n">{inProject.filter((t) => t.label_id === l.id && t.status !== 'done').length}</span>
           </button>
         ))}
         <button className="task-filter-chip task-filter-manage" onClick={onManageLabels} title="Edit labels">
@@ -251,6 +281,7 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
             title={TASK_STATUSES.find((x) => x.status === s)!.label}
             tasks={byStatus(s)}
             labelsById={labelsById}
+            projectsById={projectFilter === 'all' ? projectsById : null}
             today={today}
             collapsed={board ? false : collapsed[s]}
             onToggleCollapsed={() => setCollapsed((c) => ({ ...c, [s]: !c[s] }))}
@@ -270,9 +301,10 @@ export function TaskPanel({ tasks, labels, today, onAdd, onUpdate, onOpen, onMan
 // ============================================
 const DURATIONS = [15, 30, 45, 60, 90, 120, 180, 240];
 
-export function TaskModal({ task, labels, defaultDate, onClose, onSave, onDelete }: {
+export function TaskModal({ task, labels, projects, defaultDate, onClose, onSave, onDelete }: {
   task: Task;
   labels: TaskLabel[];
+  projects: Project[];
   defaultDate: string;
   onClose: () => void;
   onSave: (patch: TaskInput) => void;
@@ -282,6 +314,7 @@ export function TaskModal({ task, labels, defaultDate, onClose, onSave, onDelete
   const [notes, setNotes] = useState(task.notes ?? '');
   const [status, setStatus] = useState<TaskStatus>(task.status);
   const [labelId, setLabelId] = useState<string | null>(task.label_id);
+  const [projectId, setProjectId] = useState<string | null>(task.project_id);
   const [date, setDate] = useState(task.scheduled_date ?? '');
   const [start, setStart] = useState(task.start_time?.slice(0, 5) ?? '');
   const [duration, setDuration] = useState(task.duration_min);
@@ -294,6 +327,7 @@ export function TaskModal({ task, labels, defaultDate, onClose, onSave, onDelete
       notes: notes.trim() || null,
       status,
       label_id: labelId,
+      project_id: projectId,
       scheduled_date: planned ? date : null,
       start_time: planned ? `${start}:00` : null,
       duration_min: duration,
@@ -329,6 +363,15 @@ export function TaskModal({ task, labels, defaultDate, onClose, onSave, onDelete
               ))}
             </div>
           </div>
+          <label className="form-label">
+            Project
+            <select className="input" value={projectId ?? ''} onChange={(e) => setProjectId(e.target.value || null)}>
+              <option value="">No project</option>
+              {projects.filter((p) => p.status === 'active' || p.id === projectId).map((p) => (
+                <option key={p.id} value={p.id}>{p.name}{p.status !== 'active' ? ' (finished)' : ''}</option>
+              ))}
+            </select>
+          </label>
           <div className="form-label">
             Label
             <div className="task-add-labels">

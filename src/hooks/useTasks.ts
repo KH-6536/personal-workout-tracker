@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
-import type { Task, TaskLabel, TaskStatus } from '../types/database';
+import type { Project, Task, TaskLabel, TaskStatus } from '../types/database';
 
 // Starter labels, created once for a new user. They can rename/recolor/delete them.
 export const DEFAULT_LABELS: { name: string; color: string }[] = [
@@ -11,29 +11,35 @@ export const DEFAULT_LABELS: { name: string; color: string }[] = [
 ];
 const SEEDED_KEY = 'taskLabelsSeeded:v1';
 
+export type ProjectInput = Partial<Pick<Project, 'name' | 'objective' | 'color' | 'deadline' | 'pinned' | 'status' | 'sort_order'>>;
+
 export type TaskInput = Partial<Pick<Task,
-  'title' | 'notes' | 'status' | 'label_id' | 'scheduled_date' | 'start_time' | 'duration_min' | 'sort_order'
+  'title' | 'notes' | 'status' | 'label_id' | 'project_id' | 'scheduled_date' | 'start_time' | 'duration_min' | 'sort_order'
 >>;
 
 /** Tasks + labels. Loads everything still open plus recently finished work. */
 export function useTasks(userId: string | undefined) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [labels, setLabels] = useState<TaskLabel[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
 
   const fetchAll = useCallback(async () => {
     if (!userId) return;
     const since = new Date(Date.now() - 45 * 86_400_000);
-    const [tRes, lRes] = await Promise.all([
+    const [tRes, lRes, pRes] = await Promise.all([
       supabase
         .from('tasks')
         .select('*')
         .eq('user_id', userId)
-        .or(`status.neq.done,completed_at.gte.${since.toISOString()},scheduled_date.gte.${since.toISOString().slice(0, 10)}`)
+        .or(`status.neq.done,completed_at.gte.${since.toISOString()},scheduled_date.gte.${since.toISOString().slice(0, 10)},project_id.not.is.null`)
         .order('sort_order', { ascending: true })
         .order('created_at', { ascending: true }),
       supabase.from('task_labels').select('*').eq('user_id', userId).order('sort_order', { ascending: true }),
+      supabase.from('projects').select('*').eq('user_id', userId).order('sort_order', { ascending: true }).order('created_at', { ascending: true }),
     ]);
+    if (pRes.error) console.error('[tasks] projects fetch failed:', pRes.error);
+    else setProjects(pRes.data ?? []);
     if (tRes.error) console.error('[tasks] fetch failed:', tRes.error);
     else setTasks(tRes.data ?? []);
 
@@ -130,5 +136,57 @@ export function useTasks(userId: string | undefined) {
     }
   }, [fetchAll]);
 
-  return { tasks, labels, loading, addTask, updateTask, deleteTask, addLabel, updateLabel, deleteLabel, refetch: fetchAll };
+  const addProject = useCallback(async (input: ProjectInput & { name: string }) => {
+    if (!userId) return null;
+    if (input.pinned) {
+      await supabase.from('projects').update({ pinned: false }).eq('user_id', userId).eq('pinned', true);
+      setProjects((prev) => prev.map((p) => ({ ...p, pinned: false })));
+    }
+    const { data, error } = await supabase
+      .from('projects')
+      .insert({ user_id: userId, sort_order: Date.now(), ...input })
+      .select()
+      .single();
+    if (error) {
+      console.error('[tasks] project add failed:', error);
+      return null;
+    }
+    setProjects((prev) => [...prev, data]);
+    return data as Project;
+  }, [userId]);
+
+  const updateProject = useCallback(async (id: string, patch: ProjectInput) => {
+    if (!userId) return;
+    const full: Partial<Project> = { ...patch };
+    if (patch.status !== undefined) {
+      full.completed_at = patch.status === 'done' ? new Date().toISOString() : null;
+      if (patch.status !== 'active') full.pinned = false;
+    }
+    // Only one pinned project: unpin the others first (a unique index enforces it).
+    if (full.pinned) {
+      await supabase.from('projects').update({ pinned: false }).eq('user_id', userId).eq('pinned', true).neq('id', id);
+    }
+    setProjects((prev) => prev.map((p) => (p.id === id ? { ...p, ...full } : full.pinned ? { ...p, pinned: false } : p)));
+    const { error } = await supabase.from('projects').update(full).eq('id', id);
+    if (error) {
+      console.error('[tasks] project update failed:', error);
+      await fetchAll();
+    }
+  }, [userId, fetchAll]);
+
+  /** Delete a project. Its tasks stay, just without a project (or are deleted too, if asked). */
+  const deleteProject = useCallback(async (id: string, withTasks = false) => {
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    setTasks((prev) => withTasks
+      ? prev.filter((t) => t.project_id !== id)
+      : prev.map((t) => (t.project_id === id ? { ...t, project_id: null } : t)));
+    if (withTasks) await supabase.from('tasks').delete().eq('project_id', id);
+    const { error } = await supabase.from('projects').delete().eq('id', id);
+    if (error) {
+      console.error('[tasks] project delete failed:', error);
+      await fetchAll();
+    }
+  }, [fetchAll]);
+
+  return { tasks, labels, projects, loading, addTask, addProject, updateProject, deleteProject, updateTask, deleteTask, addLabel, updateLabel, deleteLabel, refetch: fetchAll };
 }
