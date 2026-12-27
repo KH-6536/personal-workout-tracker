@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Plus, Minus, Trash2, Edit3, X, Check, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Search } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Plus, Minus, Trash2, Edit3, X, Check, ChevronDown, ChevronUp, ArrowUp, ArrowDown, Search, Play } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useTemplates, useTemplateExercises } from '../hooks/useTemplates';
 import { useExercises } from '../hooks/useExercises';
@@ -270,6 +271,7 @@ function TemplateDetail({
 
 export default function TemplatesPage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { templates, loading, createTemplate, updateTemplate, deleteTemplate } = useTemplates(
     user?.id
   );
@@ -337,6 +339,13 @@ export default function TemplatesPage() {
                 )}
               </div>
               <div className="template-card-actions" onClick={(e) => e.stopPropagation()}>
+                <button
+                  className="btn btn-primary btn-small template-start"
+                  aria-label={`Start ${t.name} workout`}
+                  onClick={() => navigate(`/workout/${t.id}`)}
+                >
+                  <Play size={14} /> Start
+                </button>
                 <button
                   className="btn-icon-small"
                   title="Rename and edit exercises"

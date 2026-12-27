@@ -5843,3 +5843,5 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
 .proj-head .proj-track { flex: none; }
 .proj-quick-btn { font-size: 0.75rem; font-weight: 600; padding: 0.25rem 0.6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text-secondary); cursor: pointer; }
 .proj-quick-btn.on { border-color: var(--accent); color: var(--text-primary); background: var(--accent-dim); }
+
+.template-start { display: inline-flex; align-items: center; gap: 0.3rem; margin-right: 0.25rem; }

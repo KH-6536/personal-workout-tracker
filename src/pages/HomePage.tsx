@@ -113,7 +113,6 @@ export default function HomePage() {
     return { day: d, name: DAY_NAMES[d].slice(0, 3), template: entry?.template?.name ?? null, isToday: i === 0 };
   });
 
-  const recentSessions = sessions.slice(0, 3);
   const thisWeekCount = sessions.filter(
     (s) => new Date(s.completed_at) >= new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7)
   ).length;
@@ -351,41 +350,6 @@ export default function HomePage() {
           </div>
         ))}
       </div>
-
-      {/* Recent Workouts */}
-      {recentSessions.length > 0 && (
-        <section className="section">
-          <h3 className="section-title">Recent Workouts</h3>
-          <div className="recent-list">
-            {recentSessions.map((s) => (
-              <div key={s.id} className="recent-item" onClick={() => navigate('/history')}>
-                <div className="recent-item-name">{s.template_name || 'Custom Workout'}</div>
-                <div className="recent-item-date">{format(new Date(s.completed_at), 'MMM d, h:mm a')}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Quick start: always show so any split can be started, not just today's */}
-      {(() => {
-        const otherTemplates = templates.filter((t) => t.id !== todayTemplate?.id);
-        if (otherTemplates.length === 0) return null;
-        return (
-          <div className="quick-start">
-            <p className="quick-start-label">
-              {todayTemplate ? 'Or start a different split:' : 'Quick start a workout:'}
-            </p>
-            <div className="quick-start-buttons">
-              {otherTemplates.map((t) => (
-                <button key={t.id} className="btn btn-outline btn-small" onClick={() => navigate(`/workout/${t.id}`)}>
-                  {t.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Empty state */}
       {templates.length === 0 && (
