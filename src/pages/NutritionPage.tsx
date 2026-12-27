@@ -63,7 +63,7 @@ function getMealDefault(): MealType {
   return 'snack';
 }
 
-export default function NutritionPage() {
+export default function NutritionPage({ embedded = false, weightVersion = '' }: { embedded?: boolean; weightVersion?: string | number } = {}) {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
@@ -233,8 +233,8 @@ export default function NutritionPage() {
   const [expandedMeal, setExpandedMeal] = useState<string | null>(null);
 
   return (
-    <div className="page">
-      <AppHeader title="Nutrition" />
+    <div className={embedded ? 'nutrition-embedded' : 'page'}>
+      {embedded ? <h3 className="section-title">Nutrition</h3> : <AppHeader title="Nutrition" />}
 
       {/* Inline Food Input - always visible */}
       <div className="nutrition-inline-input">
@@ -364,7 +364,7 @@ export default function NutritionPage() {
         </div>
       </div>
 
-      <CalorieWeightCard userId={user?.id} unit={getWeightUnit()} calorieTarget={calorieTarget} version={logs.length} />
+      <CalorieWeightCard userId={user?.id} unit={getWeightUnit()} calorieTarget={calorieTarget} version={`${logs.length}:${weightVersion}`} />
 
       {/* Food Log */}
       {loading ? (

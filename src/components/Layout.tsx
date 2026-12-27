@@ -1,5 +1,5 @@
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { Home, Calendar, Layers, Heart, Utensils, LogOut, Dumbbell, CheckSquare, CalendarClock, Monitor } from 'lucide-react';
+import { Home, Calendar, Layers, Heart, LogOut, Dumbbell, CheckSquare, CalendarClock, Monitor, Wallet } from 'lucide-react';
 import { useEffect } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { peekWorkoutDraft, saveWorkoutDraft, markWorkoutDraftSynced } from '../lib/workoutDraft';
@@ -60,13 +60,13 @@ export default function Layout() {
           <CheckSquare size={22} />
           <span>Habits</span>
         </NavLink>
-        <NavLink to="/nutrition" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
-          <Utensils size={22} />
-          <span>Nutrition</span>
-        </NavLink>
         <NavLink to="/health" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
           <Heart size={22} />
           <span>Health</span>
+        </NavLink>
+        <NavLink to="/money" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
+          <Wallet size={22} />
+          <span>Money</span>
         </NavLink>
         <NavLink to="/templates" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`}>
           <Layers size={22} />

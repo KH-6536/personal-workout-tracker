@@ -5,8 +5,7 @@ import { useHealthMetrics, useWhoopConnection } from '../hooks/useHealthMetrics'
 import { AppHeader } from '../components/Layout';
 import { supabase } from '../lib/supabase';
 import BodyweightCard from '../components/BodyweightCard';
-import CalorieWeightCard from '../components/CalorieWeightCard';
-import { useNutritionGoals } from '../hooks/useNutrition';
+import NutritionPage from './NutritionPage';
 import ProgressPhotosCard from '../components/ProgressPhotosCard';
 import DailyNotesSection from '../components/DailyNotesSection';
 import { getWeightUnit, KG_TO_LBS, type WeightUnit } from '../lib/workoutDraft';
@@ -115,7 +114,6 @@ export default function HealthPage() {
   const [syncing, setSyncing] = useState(false);
   const [timeRange, setTimeRange] = useState<TimeRange>(7);
   const [weightUnit, setWeightUnitState] = useState<WeightUnit>(getWeightUnit);
-  const { goals } = useNutritionGoals(user?.id);
 
   const today = getToday();
   const rangeData = getDateRange(timeRange);
@@ -183,9 +181,22 @@ export default function HealthPage() {
 
   return (
     <div className="page">
-      <AppHeader title="Health" subtitle="Whoop Integration" />
+      <AppHeader title="Health" subtitle="Body, food and recovery" />
 
-      {/* Whoop Connection */}
+      {/* Today's Metrics */}
+      {loading ? (
+        <div className="health-loading">Loading health data...</div>
+      ) : (
+        <>
+          {user && (
+            <BodyweightCard userId={user.id} onSaved={refetch} onUnitChange={setWeightUnitState} />
+          )}
+          <NutritionPage embedded weightVersion={metrics.length + ':' + (metrics[0]?.weight ?? '') + ':' + weightUnit} />
+          {user && <ProgressPhotosCard userId={user.id} />}
+          {user && <DailyNotesSection userId={user.id} />}
+
+          <h3 className="section-title health-whoop-title">Whoop</h3>
+          {/* Whoop Connection */}
       <div className="health-connection-card">
         <div className="health-connection-status">
           {isConnected ? (
@@ -228,18 +239,6 @@ export default function HealthPage() {
         </div>
       </div>
 
-      {/* Today's Metrics */}
-      {loading ? (
-        <div className="health-loading">Loading health data...</div>
-      ) : (
-        <>
-          <h3 className="section-title">Today</h3>
-          {user && (
-            <BodyweightCard userId={user.id} onSaved={refetch} onUnitChange={setWeightUnitState} />
-          )}
-          <CalorieWeightCard userId={user?.id} unit={weightUnit} calorieTarget={goals?.calorie_target ?? 2500} version={metrics.length + ':' + (metrics[0]?.weight ?? '')} />
-          {user && <ProgressPhotosCard userId={user.id} />}
-          {user && <DailyNotesSection userId={user.id} />}
           <div className="health-metrics-grid">
             <MetricCard
               label="Recovery"

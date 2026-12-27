@@ -7,7 +7,6 @@ import ActiveWorkoutPage from './pages/ActiveWorkoutPage';
 import HistoryPage from './pages/HistoryPage';
 import TemplatesPage from './pages/TemplatesPage';
 import HealthPage from './pages/HealthPage';
-import NutritionPage from './pages/NutritionPage';
 import NutritionAnalyticsPage from './pages/NutritionAnalyticsPage';
 import HabitsPage from './pages/HabitsPage';
 import SchedulePage from './pages/SchedulePage';
@@ -30,7 +29,7 @@ function ProtectedRoutes() {
         <Route path="templates" element={<TemplatesPage />} />
         <Route path="health" element={<HealthPage />} />
         <Route path="health/photos" element={<ProgressPhotosPage />} />
-        <Route path="nutrition" element={<NutritionPage />} />
+        <Route path="nutrition" element={<Navigate to="/health" replace />} />
         <Route path="nutrition/analytics" element={<NutritionAnalyticsPage />} />
         <Route path="habits" element={<HabitsPage />} />
         <Route path="schedule" element={<SchedulePage />} />

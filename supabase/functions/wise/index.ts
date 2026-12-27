@@ -141,7 +141,7 @@ Deno.serve(async (req) => {
       const conn = { user_id: user.id, api_token: token, profile_id: profile.id, profile_name: profile.name, home_currency: home, last_error: null, last_synced_at: null };
       const { error } = await admin.from('wise_connections').upsert(conn);
       if (error) throw new WiseError(`Saving the connection failed: ${error.message}`, 500);
-      const result = await sync(admin, user.id, conn, 90);
+      const result = await sync(admin, user.id, conn, 180);
       return json({ ok: true, profile: profile.name, ...result });
     }
 
@@ -157,7 +157,7 @@ Deno.serve(async (req) => {
       const home = String(body.home_currency ?? '').toUpperCase();
       if (!/^[A-Z]{3}$/.test(home)) throw new WiseError('Use a 3-letter currency code, like CAD.');
       await admin.from('wise_connections').update({ home_currency: home }).eq('user_id', user.id);
-      const result = await sync(admin, user.id, { ...conn, home_currency: home }, 90);
+      const result = await sync(admin, user.id, { ...conn, home_currency: home }, 180);
       return json({ ok: true, ...result });
     }
 

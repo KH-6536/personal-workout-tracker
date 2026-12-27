@@ -129,7 +129,7 @@ export default function NutritionAnalyticsPage() {
   return (
     <div className="page">
       <div className="nutrition-analytics-header">
-        <button className="btn btn-outline btn-small" onClick={() => navigate('/nutrition')}>
+        <button className="btn btn-outline btn-small" onClick={() => navigate('/health')}>
           <ArrowLeft size={18} />
         </button>
         <AppHeader title="Analytics" subtitle="Nutrition" />

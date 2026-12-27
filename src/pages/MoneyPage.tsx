@@ -1,29 +1,54 @@
 import { useMemo, useState } from 'react';
-import { RefreshCw, Unplug, Landmark, ShieldCheck, TrendingDown, TrendingUp } from 'lucide-react';
+import { RefreshCw, Unplug, Landmark, ShieldCheck, EyeOff, Eye } from 'lucide-react';
 import { format, formatDistanceToNow } from 'date-fns';
 import { AppHeader } from '../components/Layout';
 import { useAuth } from '../hooks/useAuth';
 import { useWise } from '../hooks/useWise';
-import { fmtMoney, isSpend, lastMonthStartIso, monthSpend, payee, categoryLabel, spendAmount } from '../lib/money';
+import {
+  categoryLabel, flowOf, fmtMoney, homeAmount, loadExcluded, monthsAgoIso, payee, saveExcluded, summarize,
+  type FlowSide,
+} from '../lib/money';
 
 const CURRENCIES = ['CAD', 'USD', 'COP', 'EUR', 'GBP', 'MXN'];
+type View = 'expense' | 'income';
+type TxFilter = 'all' | 'income' | 'expense' | 'hidden';
 
 export default function MoneyPage() {
   const { user } = useAuth();
-  const [since] = useState(lastMonthStartIso);
+  const [since] = useState(() => monthsAgoIso(5));
   const w = useWise(user?.id, since);
   const home = w.status?.home_currency ?? 'CAD';
-  const m = useMemo(() => monthSpend(w.transactions), [w.transactions]);
+  const [excluded, setExcluded] = useState(loadExcluded);
+  const [view, setView] = useState<View>('expense');
+  const [txFilter, setTxFilter] = useState<TxFilter>('all');
+  const [showAll, setShowAll] = useState(false);
+  const s = useMemo(() => summarize(w.transactions, excluded), [w.transactions, excluded]);
 
   if (w.loading) return <div className="page"><AppHeader title="Money" /><p className="screen-muted">Loading…</p></div>;
+  if (!w.status) return <div className="page"><AppHeader title="Money" subtitle="Income and expenses from Wise" /><ConnectCard w={w} /></div>;
 
-  if (!w.status) return <div className="page"><AppHeader title="Money" subtitle="Spending from Wise" /><ConnectCard w={w} /></div>;
+  const toggleExcluded = (name: string) => {
+    const next = new Set(excluded);
+    if (next.has(name)) next.delete(name); else next.add(name);
+    saveExcluded(next);
+    setExcluded(next);
+  };
 
-  const diff = m.lastMonthToDate > 0 ? (m.total - m.lastMonthToDate) / m.lastMonthToDate : null;
-  const maxDay = Math.max(1, ...m.byDay);
-  const todayIdx = new Date().getDate() - 1;
-  const recent = w.transactions.slice(0, 40);
-  const totalBalance = w.balances.reduce((s, b) => s + (b.amount_home ?? 0), 0);
+  const net = s.income.total - s.expense.total;
+  const now = new Date();
+  const todayIdx = now.getDate() - 1;
+  const maxMonth = Math.max(1, ...s.months.flatMap((m) => [m.income, m.expense]));
+  const maxDay = Math.max(1, ...s.days.map((d) => d.expense));
+  const side: FlowSide = s[view];
+
+  const txs = w.transactions.filter((t) => {
+    const f = flowOf(t, excluded);
+    if (txFilter === 'all') return true;
+    if (txFilter === 'hidden') return f === null;
+    return f === txFilter;
+  });
+  const shown = showAll ? txs : txs.slice(0, 30);
+  const totalBalance = w.balances.reduce((sum, b) => sum + (b.amount_home ?? 0), 0);
 
   return (
     <div className="page money-page">
@@ -31,53 +56,107 @@ export default function MoneyPage() {
 
       {(w.error || w.status.last_error) && <div className="money-error">{w.error ?? w.status.last_error}</div>}
 
-      <div className="money-hero">
-        <div className="money-hero-label">Spent in {format(new Date(), 'MMMM')}</div>
-        <div className="money-hero-num">{fmtMoney(m.total, home, true)}</div>
-        <div className="money-hero-sub">
-          {diff !== null && (
-            <span className={diff > 0 ? 'money-up' : 'money-down'}>
-              {diff > 0 ? <TrendingUp size={13} /> : <TrendingDown size={13} />}
-              {Math.abs(Math.round(diff * 100))}% {diff > 0 ? 'more' : 'less'} than last month by today
-            </span>
-          )}
-          <span>Today {fmtMoney(m.today, home)}</span>
+      <div className="money-tiles">
+        <Tile label="Income" swatch="in" value={s.income.total} prev={s.income.lastMonthToDate} home={home} goodWhenUp />
+        <Tile label="Expenses" swatch="out" value={s.expense.total} prev={s.expense.lastMonthToDate} home={home} goodWhenUp={false} />
+        <div className="money-tile">
+          <div className="money-tile-label">Net · {format(now, 'MMMM')}</div>
+          <div className="money-tile-num">{net >= 0 ? '+' : '−'}{fmtMoney(Math.abs(net), home, true)}</div>
+          <div className="money-tile-sub">
+            {s.income.total > 0 ? `You kept ${Math.max(0, Math.round((net / s.income.total) * 100))}% of income` : 'No income yet this month'}
+          </div>
         </div>
       </div>
 
       <div className="screen-card">
-        <div className="screen-card-title">By day</div>
+        <div className="money-card-head">
+          <div className="screen-card-title">Last 6 months</div>
+          <div className="money-legend">
+            <span><i className="sw-in" /> Income</span>
+            <span><i className="sw-out" /> Expenses</span>
+          </div>
+        </div>
+        <div className="money-months">
+          {s.months.map((m) => (
+            <div key={m.label} className={`money-month ${m.current ? 'is-current' : ''}`}
+              title={`${m.label}: income ${fmtMoney(m.income, home, true)}, expenses ${fmtMoney(m.expense, home, true)}, net ${fmtMoney(m.income - m.expense, home, true)}`}>
+              <div className="money-month-bars">
+                <span className="money-bar is-in" style={{ height: `${(m.income / maxMonth) * 100}%` }} />
+                <span className="money-bar is-out" style={{ height: `${(m.expense / maxMonth) * 100}%` }} />
+              </div>
+              <div className="money-month-label">{m.label}</div>
+              <div className={`money-month-net ${m.income - m.expense < 0 ? 'is-neg' : ''}`}>
+                {m.income || m.expense ? `${m.income - m.expense >= 0 ? '+' : '−'}${fmtMoney(Math.abs(m.income - m.expense), home, true)}` : '—'}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="screen-card">
+        <div className="money-card-head">
+          <div className="screen-card-title">Spending by day</div>
+          <span className="screen-muted">Today {fmtMoney(s.expense.today, home)}</span>
+        </div>
         <div className="money-days">
-          {m.byDay.map((v, i) => (
+          {s.days.map((d, i) => (
             <div key={i} className={`money-day ${i === todayIdx ? 'is-today' : ''} ${i > todayIdx ? 'is-future' : ''}`}
-              title={`${format(new Date(new Date().getFullYear(), new Date().getMonth(), i + 1), 'MMM d')}: ${fmtMoney(v, home)}`}>
-              <span className="money-day-col">{v > 0 && <span className="money-day-bar" style={{ height: `${(v / maxDay) * 100}%` }} />}</span>
+              title={`${format(new Date(now.getFullYear(), now.getMonth(), i + 1), 'MMM d')}: spent ${fmtMoney(d.expense, home)}${d.income ? `, received ${fmtMoney(d.income, home)}` : ''}`}>
+              <span className="money-day-col">{d.expense > 0 && <span className="money-day-bar" style={{ height: `${(d.expense / maxDay) * 100}%` }} />}</span>
               <span className="money-day-label">{(i + 1) % 5 === 0 || i === 0 || i === todayIdx ? i + 1 : ''}</span>
             </div>
           ))}
         </div>
       </div>
 
-      <div className="screen-lists">
-        <RankCard title="Categories" items={m.byCategory} currency={home} />
-        <RankCard title="Where it went" items={m.byPayee} currency={home} />
+      <div className="money-seg">
+        <button className={view === 'expense' ? 'is-on' : ''} onClick={() => setView('expense')}>Expenses</button>
+        <button className={view === 'income' ? 'is-on' : ''} onClick={() => setView('income')}>Income</button>
       </div>
+      <div className="screen-lists">
+        <RankCard title={view === 'expense' ? 'Categories' : 'Income types'} items={side.byCategory} currency={home} tone={view} />
+        <RankCard title={view === 'expense' ? 'Where it went' : 'Who paid you'} items={side.byPayee} currency={home} tone={view} />
+      </div>
+      {side.byPayee.length === 0 && <p className="screen-muted money-empty">No {view === 'expense' ? 'expenses' : 'income'} this month yet.</p>}
 
       <div className="screen-card">
-        <div className="screen-card-title">Recent</div>
-        {recent.length === 0 && <p className="screen-muted">No transactions yet.</p>}
-        {recent.map((t) => (
-          <div key={t.reference} className="screen-row money-tx">
-            <div className="screen-row-main">
-              <span className="screen-row-name">{payee(t)}</span>
-              <span className="screen-row-app">{format(new Date(t.occurred_at), 'MMM d, h:mm a')} · {categoryLabel(t)}{!isSpend(t) && t.direction === 'out' ? ' · not counted' : ''}</span>
-            </div>
-            <span className={`money-tx-amt ${t.direction === 'in' ? 'is-in' : ''}`}>
-              {t.direction === 'in' ? '+' : '−'}{fmtMoney(t.amount, t.currency)}
-              {t.currency !== home && t.amount_home != null && <em>{fmtMoney(spendAmount(t), home)}</em>}
-            </span>
+        <div className="money-card-head">
+          <div className="screen-card-title">Transactions</div>
+          <div className="money-seg is-small">
+            {(['all', 'income', 'expense', 'hidden'] as TxFilter[]).map((f) => (
+              <button key={f} className={txFilter === f ? 'is-on' : ''} onClick={() => setTxFilter(f)}>
+                {f === 'all' ? 'All' : f === 'income' ? 'In' : f === 'expense' ? 'Out' : 'Not counted'}
+              </button>
+            ))}
           </div>
-        ))}
+        </div>
+        {shown.length === 0 && <p className="screen-muted">Nothing here.</p>}
+        {shown.map((t) => {
+          const f = flowOf(t, excluded);
+          const name = payee(t);
+          const isHidden = excluded.has(name);
+          return (
+            <div key={t.reference} className={`screen-row money-tx ${f === null ? 'is-muted' : ''}`}>
+              <div className="screen-row-main">
+                <span className="screen-row-name">{name}</span>
+                <span className="screen-row-app">
+                  {format(new Date(t.occurred_at), 'MMM d, h:mm a')} · {categoryLabel(t)}
+                  {f === null && (isHidden ? ' · hidden by you' : ' · own money moved')}
+                </span>
+              </div>
+              <span className={`money-tx-amt ${t.direction === 'in' ? 'is-in' : ''}`}>
+                {t.direction === 'in' ? '+' : '−'}{fmtMoney(t.amount, t.currency)}
+                {t.currency !== home && t.amount_home != null && <em>{fmtMoney(homeAmount(t), home)}</em>}
+              </span>
+              <button className="money-hide" onClick={() => toggleExcluded(name)}
+                title={isHidden ? `Count "${name}" again` : `Don't count "${name}" (e.g. moving money to your own bank)`}
+                aria-label={isHidden ? 'Count again' : "Don't count"}>
+                {isHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+              </button>
+            </div>
+          );
+        })}
+        {txs.length > 30 && <button className="screen-more" onClick={() => setShowAll(!showAll)}>{showAll ? 'Show less' : `Show all ${txs.length}`}</button>}
       </div>
 
       {w.balances.length > 0 && (
@@ -97,7 +176,7 @@ export default function MoneyPage() {
       <div className="screen-footer">
         <span className="screen-muted">
           {w.status.last_synced_at ? `Synced ${formatDistanceToNow(new Date(w.status.last_synced_at), { addSuffix: true })}` : 'Not synced yet'}
-          {' · '}conversions between your own balances aren't counted as spending
+          {' · '}conversions and top-ups from your own accounts aren't counted. Tap <EyeOff size={11} /> on a transaction to stop counting that payee.
         </span>
         <div className="screen-footer-actions">
           <button className="btn btn-outline btn-small" onClick={() => w.sync(true)} disabled={w.syncing}>
@@ -116,7 +195,25 @@ export default function MoneyPage() {
   );
 }
 
-function RankCard({ title, items, currency }: { title: string; items: [string, number][]; currency: string }) {
+function Tile({ label, swatch, value, prev, home, goodWhenUp }: { label: string; swatch: 'in' | 'out'; value: number; prev: number; home: string; goodWhenUp: boolean }) {
+  const diff = prev > 0 ? (value - prev) / prev : null;
+  const good = diff !== null && (diff > 0) === goodWhenUp;
+  return (
+    <div className="money-tile">
+      <div className="money-tile-label"><i className={`sw-${swatch}`} /> {label}</div>
+      <div className="money-tile-num">{fmtMoney(value, home, true)}</div>
+      <div className="money-tile-sub">
+        {diff === null ? 'Nothing to compare yet' : (
+          <span className={good ? 'money-good' : 'money-bad'}>
+            {diff > 0 ? '▲' : '▼'} {Math.abs(Math.round(diff * 100))}% vs last month by today
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RankCard({ title, items, currency, tone }: { title: string; items: [string, number][]; currency: string; tone: View }) {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
   const max = items[0][1];
@@ -127,7 +224,7 @@ function RankCard({ title, items, currency }: { title: string; items: [string, n
         <div key={name} className="screen-row">
           <div className="screen-row-main">
             <span className="screen-row-name">{name}</span>
-            <span className="screen-row-bar"><span style={{ width: `${(v / max) * 100}%`, background: 'var(--accent)' }} /></span>
+            <span className="screen-row-bar"><span className={tone === 'income' ? 'is-in' : 'is-out'} style={{ width: `${(v / max) * 100}%` }} /></span>
           </div>
           <span className="screen-row-time">{fmtMoney(v, currency, true)}</span>
         </div>
@@ -157,7 +254,7 @@ function ConnectCard({ w }: { w: ReturnType<typeof useWise> }) {
           </label>
           <button className="btn btn-primary btn-small screen-setup-btn" disabled={w.syncing || token.trim().length < 20}
             onClick={async () => { if (await w.connect(token.trim(), home)) setToken(''); }}>
-            {w.syncing ? 'Connecting… (pulling 90 days)' : 'Connect'}
+            {w.syncing ? 'Connecting… (pulling 6 months)' : 'Connect'}
           </button>
           {w.error && <div className="money-error">{w.error}</div>}
         </li>

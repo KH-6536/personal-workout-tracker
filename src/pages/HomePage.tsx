@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, TrendingUp, TrendingDown, Heart, Scale, Utensils, Beef, Wheat, Droplet, Dumbbell, Moon, Clock, CheckSquare, Landmark, ChevronRight, Plus } from 'lucide-react';
+import { Play, TrendingUp, Heart, Scale, Utensils, Beef, Wheat, Droplet, Dumbbell, Moon, Clock, CheckSquare, Landmark, ChevronRight, Plus } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useSchedule } from '../hooks/useSchedule';
 import { useWorkoutHistory } from '../hooks/useWorkoutHistory';
 import { useTemplates, useTemplateExercises } from '../hooks/useTemplates';
 import { useWise } from '../hooks/useWise';
-import { fmtMoney, lastMonthStartIso, monthSpend } from '../lib/money';
+import { fmtMoney, loadExcluded, monthsAgoIso, summarize } from '../lib/money';
 import { useHealthMetrics } from '../hooks/useHealthMetrics';
 import { useNutritionGoals, useFoodLogs } from '../hooks/useNutrition';
 import { useHabits, useHabitLogs, useRizeDaily } from '../hooks/useHabits';
@@ -87,7 +87,8 @@ export default function HomePage() {
   const tk = useTasks(user?.id);
   const [scheduleDay] = useState(() => scheduleToday(loadScheduleSettings()));
   const pinnedProject = tk.projects.find((p) => p.pinned && p.status === 'active');
-  const [moneySince] = useState(lastMonthStartIso);
+  const [moneySince] = useState(() => monthsAgoIso(1));
+  const [excluded] = useState(loadExcluded);
   const wise = useWise(user?.id, moneySince);
 
   const todayLocal = ymd(new Date());
@@ -120,10 +121,9 @@ export default function HomePage() {
   const fatTarget = goals?.fat_g ?? 80;
   const mealsLogged = (['breakfast', 'lunch', 'dinner', 'snack'] as MealType[]).filter((mt) => dailySummary.meals[mt].length > 0).length;
 
-  const spend = monthSpend(wise.transactions);
+  const money = summarize(wise.transactions, excluded, today, 2);
   const home = wise.status?.home_currency ?? 'CAD';
-  const spendDiff = spend.lastMonthToDate > 0 ? (spend.total - spend.lastMonthToDate) / spend.lastMonthToDate : null;
-  const maxDay = Math.max(1, ...spend.byDay);
+  const net = money.income.total - money.expense.total;
 
   const habitsDone = habits.filter((h) => isCompleted(h.id, todayLocal)).length;
   const hour = today.getHours();
@@ -211,7 +211,7 @@ export default function HomePage() {
 
         {/* 3. Nutrition */}
         <section className="home-card home-nutrition">
-          <header className="home-card-head" onClick={() => navigate('/nutrition')}>
+          <header className="home-card-head" onClick={() => navigate('/health')}>
             <span><Utensils size={15} /> Nutrition</span>
             <span className="home-card-meta">{mealsLogged ? `${mealsLogged} meal${mealsLogged > 1 ? 's' : ''} logged` : 'Nothing logged'} <ChevronRight size={14} /></span>
           </header>
@@ -225,43 +225,33 @@ export default function HomePage() {
               </div>
             </div>
           )}
-          <button className="btn btn-outline btn-small home-log" onClick={() => navigate('/nutrition')}><Plus size={14} /> Log food</button>
+          <button className="btn btn-outline btn-small home-log" onClick={() => navigate('/health')}><Plus size={14} /> Log food</button>
         </section>
       </div>
 
       {/* 4. Money */}
       <section className="home-card home-money" onClick={() => navigate('/money')}>
         <header className="home-card-head">
-          <span><Landmark size={15} /> Spending</span>
+          <span><Landmark size={15} /> Money</span>
           <span className="home-card-meta">{wise.status ? format(today, 'MMMM') : 'Connect Wise'} <ChevronRight size={14} /></span>
         </header>
         {wise.loading ? <div className="home-sub">Loading…</div> : !wise.status ? (
           <div className="home-sub">Connect your Wise account to see what you spend each day and month.</div>
         ) : (
-          <div className="home-money-body">
-            <div className="home-money-stats">
-              <div>
-                <div className="home-eyebrow">This month</div>
-                <div className="home-big">{fmtMoney(spend.total, home, true)}</div>
-                {spendDiff !== null && (
-                  <div className={`home-money-diff ${spendDiff > 0 ? 'money-up' : 'money-down'}`}>
-                    {spendDiff > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-                    {Math.abs(Math.round(spendDiff * 100))}% vs last month
-                  </div>
-                )}
-              </div>
-              <div>
-                <div className="home-eyebrow">Today</div>
-                <div className="home-mid">{fmtMoney(spend.today, home)}</div>
-                {spend.byCategory[0] && <div className="home-sub">Top this month: {spend.byCategory[0][0]}</div>}
-              </div>
+          <div className="home-money-stats">
+            <div>
+              <div className="home-eyebrow">Income</div>
+              <div className="home-mid money-in">{fmtMoney(money.income.total, home, true)}</div>
             </div>
-            <div className="home-money-spark" aria-hidden="true">
-              {spend.byDay.map((v, i) => (
-                <span key={i} className={i === today.getDate() - 1 ? 'is-today' : i >= today.getDate() ? 'is-future' : ''}>
-                  {v > 0 && <i style={{ height: `${(v / maxDay) * 100}%` }} />}
-                </span>
-              ))}
+            <div>
+              <div className="home-eyebrow">Expenses</div>
+              <div className="home-mid money-out">{fmtMoney(money.expense.total, home, true)}</div>
+              <div className="home-sub">Today {fmtMoney(money.expense.today, home, true)}</div>
+            </div>
+            <div>
+              <div className="home-eyebrow">Net</div>
+              <div className="home-mid">{net >= 0 ? '+' : '−'}{fmtMoney(Math.abs(net), home, true)}</div>
+              {money.expense.byCategory[0] && <div className="home-sub">Top spend: {money.expense.byCategory[0][0]}</div>}
             </div>
           </div>
         )}
