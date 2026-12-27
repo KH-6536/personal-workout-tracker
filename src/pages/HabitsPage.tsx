@@ -85,7 +85,7 @@ export default function HabitsPage() {
   if (habitsLoading) return <LoadingSpinner message="Loading habits..." />;
 
   return (
-    <div className="page">
+    <div className="page habits-page">
       <AppHeader title="Habits" subtitle={format(anchorMonth, 'MMMM yyyy')} />
 
       {/* Top toolbar: month nav + view toggle + add */}
@@ -298,11 +298,7 @@ function DailyCompletionCard({
       <div className="dc-track">
         <div className="dc-fill" style={{ width: `${Math.min(pct, 100)}%` }} />
       </div>
-      <AreaChart
-        data={chartData}
-        highlightToday
-        onHover={setHoveredIdx}
-      />
+      <MonthBarChart data={chartData} hoveredIdx={hoveredIdx} onHover={setHoveredIdx} />
     </div>
   );
 }
@@ -516,66 +512,49 @@ function MonthGridExcel({
 // ============================================
 // Tiny SVG area chart with optional hover callback
 // ============================================
-function AreaChart({
+function MonthBarChart({
   data,
-  highlightToday,
+  hoveredIdx,
   onHover,
 }: {
-  data: { date: Date; pct: number }[];
-  highlightToday?: boolean;
-  onHover?: (idx: number | null) => void;
+  data: { date: Date; done: number; total: number; pct: number }[];
+  hoveredIdx: number | null;
+  onHover: (idx: number | null) => void;
 }) {
-  const today = new Date();
+  const todayYmd = ymd(new Date());
   if (data.length === 0) return null;
-  const w = 600;
-  const h = 100;
-  const padX = 8;
-  const padY = 8;
-  const innerW = w - padX * 2;
-  const innerH = h - padY * 2;
-  const maxPct = 100;
-  const stepX = innerW / Math.max(data.length - 1, 1);
-
-  const pts = data.map((d, i) => {
-    const x = padX + i * stepX;
-    const y = padY + innerH - (d.pct / maxPct) * innerH;
-    return { x, y, d };
-  });
-
-  const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
-  const areaPath = `${linePath} L${pts[pts.length - 1].x},${padY + innerH} L${pts[0].x},${padY + innerH} Z`;
-
-  const handleMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!onHover) return;
-    const svg = e.currentTarget;
-    const rect = svg.getBoundingClientRect();
-    const ratio = (e.clientX - rect.left) / rect.width;
-    const idx = Math.min(data.length - 1, Math.max(0, Math.round(ratio * (data.length - 1))));
-    onHover(idx);
-  };
-
   return (
-    <svg
-      viewBox={`0 0 ${w} ${h}`}
-      preserveAspectRatio="none"
-      className="habits-chart"
-      onMouseMove={handleMove}
-      onMouseLeave={() => onHover?.(null)}
-    >
-      <defs>
-        <linearGradient id="habits-area-grad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="rgba(34,197,94,0.6)" />
-          <stop offset="100%" stopColor="rgba(34,197,94,0.05)" />
-        </linearGradient>
-      </defs>
-      <path d={areaPath} fill="url(#habits-area-grad)" />
-      <path d={linePath} fill="none" stroke="rgba(34,197,94,0.9)" strokeWidth="1.5" />
-      {highlightToday && pts.map((p) => (
-        isSameDay(p.d.date, today) ? (
-          <circle key={ymd(p.d.date)} cx={p.x} cy={p.y} r={3.5} fill="#22c55e" />
-        ) : null
-      ))}
-    </svg>
+    <div className="hm-chart" onMouseLeave={() => onHover(null)}>
+      <div className="hm-grid" aria-hidden="true">
+        <span style={{ bottom: '100%' }}><em>100%</em></span>
+        <span style={{ bottom: '50%' }}><em>50%</em></span>
+        <span style={{ bottom: '0%' }} />
+      </div>
+      <div className="hm-bars">
+        {data.map((d, i) => {
+          const key = ymd(d.date);
+          const future = key > todayYmd;
+          const isToday = key === todayYmd;
+          const day = d.date.getDate();
+          const major = day === 1 || day % 5 === 0 || isToday;
+          return (
+            <button
+              key={key}
+              className={`hm-day ${future ? 'is-future' : ''} ${isToday ? 'is-today' : ''} ${hoveredIdx === i ? 'is-hover' : ''}`}
+              onMouseEnter={() => onHover(i)}
+              onFocus={() => onHover(i)}
+              onClick={() => onHover(hoveredIdx === i ? null : i)}
+              aria-label={`${format(d.date, 'MMM d')}: ${future ? 'upcoming' : `${d.done} of ${d.total} habits, ${d.pct}%`}`}
+            >
+              <span className="hm-col">
+                {!future && <span className="hm-bar" style={{ height: `${Math.max(d.pct, d.done ? 3 : 0)}%` }} />}
+              </span>
+              <span className={`hm-label ${major ? '' : 'is-minor'}`}>{day}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

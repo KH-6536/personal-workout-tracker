@@ -15,11 +15,13 @@ import DayGrid from '../components/schedule/DayGrid';
 import { TaskPanel, TaskModal, LabelsModal, StatusButton } from '../components/schedule/Tasks';
 import { PinnedProject, ProjectModal, type ProjectFilter } from '../components/schedule/Projects';
 import { useSearchParams } from 'react-router-dom';
+import { useScreenTime } from '../hooks/useScreenTime';
+import { hourTop, loadRules, splitHour, type ScreenSlot } from '../lib/screenTime';
 import type { TimeBlockWithCategory, BlockCategory, CalendarFeed, Task, Project } from '../types/database';
 import { format, formatDistanceToNow } from 'date-fns';
 import {
   loadScheduleSettings, saveScheduleSettings, scheduleToday, zonedNow, shiftDate, dateForLabel,
-  toMinutes, toTime, fmtMinutes, tzShortName, convertBlockTimes, serverNow, syncServerClock, deviceClockInfo, lastClockCheck, type ScheduleSettings,
+  toMinutes, toTime, fmtMinutes, tzShortName, wallToInstant, convertBlockTimes, serverNow, syncServerClock, deviceClockInfo, lastClockCheck, type ScheduleSettings,
 } from '../lib/scheduleTime';
 
 // Map the icon-name strings we persist to actual lucide components.
@@ -211,6 +213,26 @@ export default function SchedulePage() {
 
   const doneCount = visibleBlocks.filter((b) => b.completed_at).length + plannedTasks.filter((t) => t.status === 'done').length;
   const totalCount = visibleBlocks.length + plannedTasks.length;
+
+  // Screen time (ActivityWatch) for this day, as a third column on the desktop grid.
+  const screen = useScreenTime(
+    isDesktop ? user?.id : undefined,
+    wallToInstant(dateStr, '00:00:00', settings.timezone),
+    wallToInstant(shiftDate(dateStr, 1), '00:00:00', settings.timezone),
+  );
+  const [screenRules] = useState(loadRules);
+  const screenSlots = useMemo<ScreenSlot[] | null>(() => {
+    if (!screen.keyInfo && screen.hours.length === 0) return null;
+    const out: ScreenSlot[] = [];
+    for (const h of screen.hours) {
+      const z = zonedNow(settings.timezone, new Date(h.hour_start));
+      if (z.date !== dateStr) continue;
+      out.push({ startMin: z.minutes, active: h.active_seconds, split: splitHour(h, screenRules), top: hourTop(h) });
+    }
+    return out;
+    // offsets come from the server clock sync; `clock` re-runs this once they're in
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen.hours, screen.keyInfo, settings.timezone, dateStr, screenRules, clock]);
 
   const handleToggle = (block: TimeBlockWithCategory) => {
     const wasCompleted = !!block.completed_at;
@@ -436,6 +458,7 @@ export default function SchedulePage() {
                     onOpenBlock={setEditingBlock}
                     onToggleBlock={handleToggle}
                     tzLabel={tzLabel}
+                    screen={screenSlots}
                   />
                 )}
               </div>

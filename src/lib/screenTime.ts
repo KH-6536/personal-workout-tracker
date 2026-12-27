@@ -192,3 +192,19 @@ export async function newSyncKey(): Promise<{ key: string; hash: string }> {
   const hash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   return { key, hash };
 }
+
+/** What took most of an hour: the website for browser time, else the app. */
+export function hourTop(h: ScreenTimeHour): { name: string; secs: number } | null {
+  const app = h.apps[0];
+  if (!app) return null;
+  if (BROWSERS.has(app[0].toLowerCase()) && h.domains[0]) return { name: h.domains[0][0], secs: h.domains[0][1] };
+  return { name: app[0], secs: app[1] };
+}
+
+/** One hour of screen time placed on the schedule's day grid. */
+export interface ScreenSlot {
+  startMin: number; // wall-clock minute in the schedule's zone
+  active: number;
+  split: Split;
+  top: { name: string; secs: number } | null;
+}

@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Trash2, Settings, BarChart3, X, Send, Star, Zap } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useNutritionGoals, useFoodLogs } from '../hooks/useNutrition';
+import CalorieWeightCard from '../components/CalorieWeightCard';
+import { getWeightUnit } from '../lib/workoutDraft';
 import { useCustomFoods, useRecentFoods } from '../hooks/useCustomFoods';
 import { useFoodParser } from '../hooks/useFoodParser';
 import { AppHeader } from '../components/Layout';
@@ -361,6 +363,8 @@ export default function NutritionPage() {
           <MacroBar label="Fat" current={dailySummary.total_fat} target={fatTarget} color="var(--fat-color)" />
         </div>
       </div>
+
+      <CalorieWeightCard userId={user?.id} unit={getWeightUnit()} calorieTarget={calorieTarget} version={logs.length} />
 
       {/* Food Log */}
       {loading ? (

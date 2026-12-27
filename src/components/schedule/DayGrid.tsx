@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, X, CalendarClock, ListTodo } from 'lucide-react';
+import { Check, X, CalendarClock, ListTodo, Monitor } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { CATEGORY_COLOR, CATEGORY_LABEL, CATEGORY_ORDER, fmtDuration, type ScreenSlot } from '../../lib/screenTime';
 import type { CalendarFeed, Task, TaskLabel, TimeBlockWithCategory } from '../../types/database';
 import type { TaskInput } from '../../hooks/useTasks';
 import { blockColor } from '../../hooks/useTimeBlocks';
@@ -44,7 +46,7 @@ function fmtDur(mins: number) {
 
 export default function DayGrid({
   date, axisStart, nowMin, tasks, labelsById, blocks, feedById,
-  onDropTask, onUpdateTask, onOpenTask, onOpenBlock, onToggleBlock, tzLabel,
+  onDropTask, onUpdateTask, onOpenTask, onOpenBlock, onToggleBlock, tzLabel, screen,
 }: {
   date: string;
   axisStart: number;          // minutes from midnight where the day begins
@@ -59,6 +61,8 @@ export default function DayGrid({
   onOpenBlock: (b: TimeBlockWithCategory) => void;
   onToggleBlock: (b: TimeBlockWithCategory) => void;
   tzLabel: string;
+  /** Hourly screen time for the day; null hides the column (not connected). */
+  screen?: ScreenSlot[] | null;
 }) {
   const axisEnd = 24 * 60;
   const height = (axisEnd - axisStart) * PPM;
@@ -154,11 +158,16 @@ export default function DayGrid({
   };
 
   return (
-    <div className="grid-wrap">
+    <div className={`grid-wrap ${screen ? 'has-screen' : ''}`}>
       <div className="grid-head">
         <div className="grid-head-gutter">{tzLabel}</div>
         <div className="grid-head-col"><ListTodo size={14} /> Task plan <span>drag tasks in</span></div>
         <div className="grid-head-col"><CalendarClock size={14} /> Calendar</div>
+        {screen && (
+          <Link to="/screen" className="grid-head-col grid-head-screen" title="Computer activity from ActivityWatch. Open Screen time">
+            <Monitor size={14} /> Screen
+          </Link>
+        )}
       </div>
       <div className="grid-scroll" ref={scrollRef}>
         <div className="grid-body" style={{ height }}>
@@ -302,6 +311,37 @@ export default function DayGrid({
               );
             })}
           </div>
+
+          {/* Screen lane: what you were actually doing on the computer, per hour */}
+          {screen && (
+            <div className="grid-lane grid-lane-screen">
+              {screen.map((sl) => {
+                if (sl.startMin + 60 <= axisStart) return null;
+                const top = Math.max(axisStart, sl.startMin);
+                const slotH = (sl.startMin + 60 - top) * PPM;
+                const barH = Math.max(3, Math.min(1, sl.active / 3600) * slotH - 3);
+                const tip = `${fmtMinutes(sl.startMin)}: ${fmtDuration(sl.active)} active`
+                  + (sl.top ? `, mostly ${sl.top.name} (${fmtDuration(sl.top.secs)})` : '')
+                  + '\n' + CATEGORY_ORDER.filter((c) => sl.split[c] > 0).map((c) => `${CATEGORY_LABEL[c]} ${fmtDuration(sl.split[c])}`).join(' · ');
+                return (
+                  <div key={sl.startMin} className="grid-screen" style={{ top: y(top), height: slotH }} title={tip}>
+                    <div className="grid-screen-bar" style={{ height: barH }}>
+                      {[...CATEGORY_ORDER].reverse().map((c) =>
+                        sl.split[c] > 0 ? <span key={c} style={{ flexGrow: sl.split[c], background: CATEGORY_COLOR[c] }} /> : null,
+                      )}
+                    </div>
+                    {slotH >= 30 && (
+                      <div className="grid-screen-text">
+                        <span className="grid-screen-top">{sl.top?.name ?? 'Active'}</span>
+                        <span className="grid-screen-min">{fmtDuration(sl.active)}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              {screen.length === 0 && <div className="grid-screen-empty">No activity yet</div>}
+            </div>
+          )}
 
           {/* Now line across both lanes */}
           {nowMin != null && nowMin >= axisStart && (
