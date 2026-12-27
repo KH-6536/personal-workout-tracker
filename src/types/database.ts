@@ -414,3 +414,30 @@ export interface ScreenTimeHour {
   titles: [string, string, number][];
   updated_at: string;
 }
+
+export interface WiseStatus {
+  profile_name: string | null;
+  home_currency: string;
+  last_synced_at: string | null;
+  last_error: string | null;
+  connected_at: string;
+}
+export interface WiseBalance {
+  balance_id: number;
+  currency: string;
+  amount: number;
+  amount_home: number | null;
+}
+export interface WiseTransaction {
+  reference: string;
+  occurred_at: string;
+  direction: 'in' | 'out';
+  kind: string | null;
+  amount: number;
+  currency: string;
+  amount_home: number | null;
+  fees: number;
+  description: string | null;
+  merchant: string | null;
+  category: string | null;
+}

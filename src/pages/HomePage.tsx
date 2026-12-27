@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Play, TrendingUp, Heart, Scale, Utensils, Beef, Wheat, Droplet, Dumbbell, Moon, Clock, CheckSquare } from 'lucide-react';
+import { Play, TrendingUp, TrendingDown, Heart, Scale, Utensils, Beef, Wheat, Droplet, Dumbbell, Moon, Clock, CheckSquare, Landmark, ChevronRight, Plus } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useSchedule } from '../hooks/useSchedule';
 import { useWorkoutHistory } from '../hooks/useWorkoutHistory';
-import { useTemplates } from '../hooks/useTemplates';
+import { useTemplates, useTemplateExercises } from '../hooks/useTemplates';
+import { useWise } from '../hooks/useWise';
+import { fmtMoney, lastMonthStartIso, monthSpend } from '../lib/money';
 import { useHealthMetrics } from '../hooks/useHealthMetrics';
 import { useNutritionGoals, useFoodLogs } from '../hooks/useNutrition';
 import { useHabits, useHabitLogs, useRizeDaily } from '../hooks/useHabits';
@@ -13,7 +15,7 @@ import { useTasks } from '../hooks/useTasks';
 import { PinnedProject } from '../components/schedule/Projects';
 import { loadScheduleSettings, scheduleToday } from '../lib/scheduleTime';
 import LoadingSpinner from '../components/LoadingSpinner';
-import { DAY_NAMES, MEAL_LABELS, type DayOfWeek, type MealType } from '../types/database';
+import { DAY_NAMES, type DayOfWeek, type MealType } from '../types/database';
 import { format } from 'date-fns';
 import { loadWorkoutDraft, clearWorkoutDraft, getWeightUnit, KG_TO_LBS } from '../lib/workoutDraft';
 
@@ -74,6 +76,7 @@ function MiniMacroBar({ label, icon, current, target, color }: { label: string; 
 
 export default function HomePage() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { schedule, loading: scheduleLoading } = useSchedule(user?.id);
   const { templates } = useTemplates(user?.id);
   const { sessions, loading: historyLoading } = useWorkoutHistory(user?.id);
@@ -81,69 +84,57 @@ export default function HomePage() {
   const { goals } = useNutritionGoals(user?.id);
   const todayStr = new Date().toISOString().split('T')[0];
   const { dailySummary, loading: nutritionLoading } = useFoodLogs(user?.id, todayStr);
-
-  // Habits — today's checklist
-  const todayLocal = ymd(new Date());
-  const yesterdayLocal = ymd(new Date(Date.now() - 86400000));
-  const { habits } = useHabits(user?.id);
-  const { isCompleted, toggle } = useHabitLogs(user?.id, todayLocal, todayLocal);
-  // Rize — yesterday's working hours
-  const { getDate: getRize } = useRizeDaily(user?.id, yesterdayLocal, yesterdayLocal);
-  const rizeYesterday = getRize(yesterdayLocal);
-
   const tk = useTasks(user?.id);
   const [scheduleDay] = useState(() => scheduleToday(loadScheduleSettings()));
   const pinnedProject = tk.projects.find((p) => p.pinned && p.status === 'active');
+  const [moneySince] = useState(lastMonthStartIso);
+  const wise = useWise(user?.id, moneySince);
 
-  const navigate = useNavigate();
+  const todayLocal = ymd(new Date());
+  const [yesterdayLocal] = useState(() => ymd(new Date(Date.now() - 86400000)));
+  const { habits } = useHabits(user?.id);
+  const { isCompleted, toggle } = useHabitLogs(user?.id, todayLocal, todayLocal);
+  const { getDate: getRize } = useRizeDaily(user?.id, yesterdayLocal, yesterdayLocal);
+  const rizeYesterday = getRize(yesterdayLocal);
+
   const [draft, setDraft] = useState(loadWorkoutDraft);
   const weightUnit = getWeightUnit();
-
   const healthToday = getHealthToday();
 
   const today = new Date();
   const dayOfWeek = today.getDay() as DayOfWeek;
-  const todaySchedule = schedule.find((s) => s.day_of_week === dayOfWeek);
-  const todayTemplate = todaySchedule?.template;
-
-  // Week schedule preview (next 7 days)
+  const todayTemplate = schedule.find((s) => s.day_of_week === dayOfWeek)?.template;
+  const { templateExercises } = useTemplateExercises(todayTemplate?.id);
+  const doneToday = sessions.some((s) => ymd(new Date(s.completed_at)) === todayLocal);
   const weekPreview = Array.from({ length: 7 }, (_, i) => {
     const d = (dayOfWeek + i) % 7 as DayOfWeek;
     const entry = schedule.find((s) => s.day_of_week === d);
     return { day: d, name: DAY_NAMES[d].slice(0, 3), template: entry?.template?.name ?? null, isToday: i === 0 };
   });
-
-  const thisWeekCount = sessions.filter(
-    (s) => new Date(s.completed_at) >= new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7)
-  ).length;
+  const [weekAgo] = useState(() => Date.now() - 7 * 86400000);
+  const thisWeekCount = sessions.filter((s) => new Date(s.completed_at).getTime() >= weekAgo).length;
 
   const calorieTarget = goals?.calorie_target ?? 2500;
   const proteinTarget = goals?.protein_g ?? 180;
   const carbsTarget = goals?.carbs_g ?? 250;
   const fatTarget = goals?.fat_g ?? 80;
+  const mealsLogged = (['breakfast', 'lunch', 'dinner', 'snack'] as MealType[]).filter((mt) => dailySummary.meals[mt].length > 0).length;
 
-  // Meals logged today
-  const mealsLogged = (['breakfast', 'lunch', 'dinner', 'snack'] as MealType[])
-    .filter((mt) => dailySummary.meals[mt].length > 0);
+  const spend = monthSpend(wise.transactions);
+  const home = wise.status?.home_currency ?? 'CAD';
+  const spendDiff = spend.lastMonthToDate > 0 ? (spend.total - spend.lastMonthToDate) / spend.lastMonthToDate : null;
+  const maxDay = Math.max(1, ...spend.byDay);
 
-  if (scheduleLoading || historyLoading) {
-    return <LoadingSpinner message="Loading..." />;
-  }
+  const habitsDone = habits.filter((h) => isCompleted(h.id, todayLocal)).length;
+  const hour = today.getHours();
+  const greeting = hour < 5 ? 'Late night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
+
+  if (scheduleLoading || historyLoading) return <LoadingSpinner message="Loading..." />;
 
   return (
-    <div className="page">
-      <AppHeader title="Dashboard" subtitle={format(today, 'EEEE, MMMM d')} />
+    <div className="page home-page">
+      <AppHeader title={greeting} subtitle={format(today, 'EEEE, MMMM d')} />
 
-      {!tk.loading && (
-        <PinnedProject
-          project={pinnedProject}
-          tasks={tk.tasks}
-          today={scheduleDay}
-          onUpdateTask={(id, patch) => { void tk.updateTask(id, patch); }}
-        />
-      )}
-
-      {/* Unfinished workout (e.g. the app was closed mid-session) */}
       {draft && (() => {
         const total = draft.exercises.reduce((n, ex) => n + ex.sets.length, 0);
         return (
@@ -155,17 +146,9 @@ export default function HomePage() {
               </div>
             </div>
             <div className="resume-banner-actions">
-              <button
-                className="btn btn-outline btn-small"
-                onClick={() => {
-                  if (window.confirm('Discard this unfinished workout? Logged sets will be lost.')) {
-                    clearWorkoutDraft();
-                    setDraft(null);
-                  }
-                }}
-              >
-                Discard
-              </button>
+              <button className="btn btn-outline btn-small" onClick={() => {
+                if (window.confirm('Discard this unfinished workout? Logged sets will be lost.')) { clearWorkoutDraft(); setDraft(null); }
+              }}>Discard</button>
               <button className="btn btn-primary btn-small" onClick={() => navigate(`/workout/${draft.templateId}`)}>
                 <Play size={14} /> Resume
               </button>
@@ -174,39 +157,140 @@ export default function HomePage() {
         );
       })()}
 
-      {/* Health vitals strip */}
+      {/* 1. Focus */}
+      {!tk.loading && (
+        <PinnedProject project={pinnedProject} tasks={tk.tasks} today={scheduleDay}
+          onUpdateTask={(id, patch) => { void tk.updateTask(id, patch); }} />
+      )}
+
+      <div className="home-grid">
+        {/* 2. Workout */}
+        <section className="home-card home-workout">
+          <header className="home-card-head" onClick={() => navigate('/templates')}>
+            <span><Dumbbell size={15} /> Workout</span>
+            <span className="home-card-meta">{thisWeekCount} this week <ChevronRight size={14} /></span>
+          </header>
+          {todayTemplate ? (
+            <>
+              <div className="home-workout-title">
+                <div>
+                  <div className="home-eyebrow">{doneToday ? 'Done today' : 'Today'}</div>
+                  <div className="home-big">{todayTemplate.name}</div>
+                </div>
+                <button className="btn btn-primary home-start" onClick={() => navigate(`/workout/${todayTemplate.id}`)}>
+                  <Play size={16} /> {doneToday ? 'Again' : 'Start'}
+                </button>
+              </div>
+              {templateExercises.length > 0 && (
+                <ul className="home-exercises">
+                  {templateExercises.slice(0, 5).map((te) => (
+                    <li key={te.id}><span>{te.exercise?.name ?? 'Exercise'}</span><em>{te.default_sets} sets</em></li>
+                  ))}
+                  {templateExercises.length > 5 && <li className="home-more">+{templateExercises.length - 5} more</li>}
+                </ul>
+              )}
+            </>
+          ) : (
+            <div className="home-workout-title">
+              <div>
+                <div className="home-eyebrow">Today</div>
+                <div className="home-big">Rest day</div>
+                <div className="home-sub">Recovery counts. Walk, stretch, sleep.</div>
+              </div>
+            </div>
+          )}
+          <div className="home-week">
+            {weekPreview.map((d) => (
+              <div key={d.day} className={`home-week-day ${d.isToday ? 'is-today' : ''} ${d.template ? '' : 'is-rest'}`}>
+                <span>{d.name.slice(0, 1)}</span>
+                <b>{d.template ?? '·'}</b>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* 3. Nutrition */}
+        <section className="home-card home-nutrition">
+          <header className="home-card-head" onClick={() => navigate('/nutrition')}>
+            <span><Utensils size={15} /> Nutrition</span>
+            <span className="home-card-meta">{mealsLogged ? `${mealsLogged} meal${mealsLogged > 1 ? 's' : ''} logged` : 'Nothing logged'} <ChevronRight size={14} /></span>
+          </header>
+          {nutritionLoading ? <div className="home-sub">Loading…</div> : (
+            <div className="home-nutrition-body">
+              <MiniCalorieRing consumed={dailySummary.total_calories} target={calorieTarget} />
+              <div className="dash-macros">
+                <MiniMacroBar label="Protein" icon={<Beef size={14} />} current={dailySummary.total_protein} target={proteinTarget} color="var(--protein-color)" />
+                <MiniMacroBar label="Carbs" icon={<Wheat size={14} />} current={dailySummary.total_carbs} target={carbsTarget} color="var(--carbs-color)" />
+                <MiniMacroBar label="Fat" icon={<Droplet size={14} />} current={dailySummary.total_fat} target={fatTarget} color="var(--fat-color)" />
+              </div>
+            </div>
+          )}
+          <button className="btn btn-outline btn-small home-log" onClick={() => navigate('/nutrition')}><Plus size={14} /> Log food</button>
+        </section>
+      </div>
+
+      {/* 4. Money */}
+      <section className="home-card home-money" onClick={() => navigate('/money')}>
+        <header className="home-card-head">
+          <span><Landmark size={15} /> Spending</span>
+          <span className="home-card-meta">{wise.status ? format(today, 'MMMM') : 'Connect Wise'} <ChevronRight size={14} /></span>
+        </header>
+        {wise.loading ? <div className="home-sub">Loading…</div> : !wise.status ? (
+          <div className="home-sub">Connect your Wise account to see what you spend each day and month.</div>
+        ) : (
+          <div className="home-money-body">
+            <div className="home-money-stats">
+              <div>
+                <div className="home-eyebrow">This month</div>
+                <div className="home-big">{fmtMoney(spend.total, home, true)}</div>
+                {spendDiff !== null && (
+                  <div className={`home-money-diff ${spendDiff > 0 ? 'money-up' : 'money-down'}`}>
+                    {spendDiff > 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                    {Math.abs(Math.round(spendDiff * 100))}% vs last month
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="home-eyebrow">Today</div>
+                <div className="home-mid">{fmtMoney(spend.today, home)}</div>
+                {spend.byCategory[0] && <div className="home-sub">Top this month: {spend.byCategory[0][0]}</div>}
+              </div>
+            </div>
+            <div className="home-money-spark" aria-hidden="true">
+              {spend.byDay.map((v, i) => (
+                <span key={i} className={i === today.getDate() - 1 ? 'is-today' : i >= today.getDate() ? 'is-future' : ''}>
+                  {v > 0 && <i style={{ height: `${(v / maxDay) * 100}%` }} />}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 5. Habits + vitals, compact */}
+      {habits.length > 0 && (
+        <section className="home-card home-habits">
+          <header className="home-card-head" onClick={() => navigate('/habits')}>
+            <span><CheckSquare size={15} /> Habits</span>
+            <span className="home-card-meta">{habitsDone}/{habits.length} <ChevronRight size={14} /></span>
+          </header>
+          <div className="home-habit-row">
+            {habits.map((h) => {
+              const done = isCompleted(h.id, todayLocal);
+              return (
+                <button key={h.id} className={`home-habit ${done ? 'is-done' : ''}`} onClick={() => toggle(h.id, todayLocal)} title={h.name}>
+                  <span>{h.emoji || '•'}</span>{h.name}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {healthToday && (
-        <div className="dash-vitals">
-          {healthToday.recovery_score != null && (
-            <div className={`dash-vital ${healthToday.recovery_score >= 67 ? 'dash-vital--green' : healthToday.recovery_score >= 34 ? 'dash-vital--yellow' : 'dash-vital--red'}`}>
-              <Heart size={14} />
-              <span className="dash-vital-val">{healthToday.recovery_score}%</span>
-              <span className="dash-vital-label">Recovery</span>
-            </div>
-          )}
-          {healthToday.resting_heart_rate != null && (
-            <div className="dash-vital">
-              <Heart size={14} />
-              <span className="dash-vital-val">{healthToday.resting_heart_rate}</span>
-              <span className="dash-vital-label">RHR</span>
-            </div>
-          )}
-          {healthToday.hrv != null && (
-            <div className="dash-vital">
-              <TrendingUp size={14} />
-              <span className="dash-vital-val">{Math.round(healthToday.hrv)}</span>
-              <span className="dash-vital-label">HRV</span>
-            </div>
-          )}
-          {healthToday.sleep_duration_minutes != null && (
-            <div className="dash-vital">
-              <Moon size={14} />
-              <span className="dash-vital-val">{Math.floor(healthToday.sleep_duration_minutes / 60)}h{Math.round(healthToday.sleep_duration_minutes % 60)}m</span>
-              <span className="dash-vital-label">Sleep</span>
-            </div>
-          )}
+        <div className="dash-vitals home-vitals">
           {healthToday.weight != null && (
-            <div className="dash-vital">
+            <div className="dash-vital" onClick={() => navigate('/health')}>
               <Scale size={14} />
               <span className="dash-vital-val">
                 {(() => {
@@ -217,148 +301,26 @@ export default function HomePage() {
               <span className="dash-vital-label">{weightUnit}</span>
             </div>
           )}
+          {healthToday.recovery_score != null && (
+            <div className="dash-vital"><Heart size={14} /><span className="dash-vital-val">{healthToday.recovery_score}%</span><span className="dash-vital-label">Recovery</span></div>
+          )}
+          {healthToday.hrv != null && (
+            <div className="dash-vital"><TrendingUp size={14} /><span className="dash-vital-val">{Math.round(healthToday.hrv)}</span><span className="dash-vital-label">HRV</span></div>
+          )}
+          {healthToday.sleep_duration_minutes != null && (
+            <div className="dash-vital"><Moon size={14} /><span className="dash-vital-val">{Math.floor(healthToday.sleep_duration_minutes / 60)}h{Math.round(healthToday.sleep_duration_minutes % 60)}m</span><span className="dash-vital-label">Sleep</span></div>
+          )}
           {rizeYesterday && (
-            <div className="dash-vital">
-              <Clock size={14} />
-              <span className="dash-vital-val">
-                {Math.floor(rizeYesterday.work_seconds / 3600)}h
-                {String(Math.round((rizeYesterday.work_seconds % 3600) / 60)).padStart(2, '0')}m
-              </span>
-              <span className="dash-vital-label">yest. work</span>
-            </div>
+            <div className="dash-vital"><Clock size={14} /><span className="dash-vital-val">{Math.floor(rizeYesterday.work_seconds / 3600)}h</span><span className="dash-vital-label">yest. work</span></div>
           )}
         </div>
       )}
 
-      {/* Today's habits — quick checklist */}
-      {habits.length > 0 && (
-        <div className="dash-habits" onClick={() => navigate('/habits')}>
-          <div className="dash-habits-head">
-            <div className="dash-habits-title">
-              <CheckSquare size={14} />
-              <span>Today's Habits</span>
-            </div>
-            <span className="dash-habits-count">
-              {habits.filter((h) => isCompleted(h.id, todayLocal)).length} / {habits.length}
-            </span>
-          </div>
-          <div className="dash-habits-row">
-            {habits.map((h) => {
-              const done = isCompleted(h.id, todayLocal);
-              return (
-                <button
-                  key={h.id}
-                  className={`dash-habit-chip ${done ? 'dash-habit-chip--done' : ''}`}
-                  onClick={(e) => { e.stopPropagation(); toggle(h.id, todayLocal); }}
-                  title={h.name}
-                >
-                  <span className="dash-habit-chip-emoji">{h.emoji || '•'}</span>
-                  <span className="dash-habit-chip-name">{h.name}</span>
-                  {done && <span className="dash-habit-chip-check">✓</span>}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Two-column overview */}
-      <div className="dash-columns">
-        {/* LEFT: Nutrition */}
-        <div className="dash-col dash-col-nutrition" onClick={() => navigate('/nutrition')}>
-          <div className="dash-col-header">
-            <Utensils size={16} />
-            <span>Nutrition</span>
-          </div>
-
-          {nutritionLoading ? (
-            <div className="dash-col-loading">Loading...</div>
-          ) : (
-            <>
-              <MiniCalorieRing consumed={dailySummary.total_calories} target={calorieTarget} />
-
-              <div className="dash-macros">
-                <MiniMacroBar label="Protein" icon={<Beef size={14} />} current={dailySummary.total_protein} target={proteinTarget} color="var(--protein-color)" />
-                <MiniMacroBar label="Carbs" icon={<Wheat size={14} />} current={dailySummary.total_carbs} target={carbsTarget} color="var(--carbs-color)" />
-                <MiniMacroBar label="Fat" icon={<Droplet size={14} />} current={dailySummary.total_fat} target={fatTarget} color="var(--fat-color)" />
-              </div>
-
-              {mealsLogged.length > 0 ? (
-                <div className="dash-meals-logged">
-                  {mealsLogged.map((mt) => (
-                    <span key={mt} className="dash-meal-tag">{MEAL_LABELS[mt]}</span>
-                  ))}
-                </div>
-              ) : (
-                <div className="dash-col-empty">No meals logged yet</div>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* RIGHT: Workout */}
-        <div
-          className="dash-col dash-col-workout"
-          onClick={() => todayTemplate ? navigate(`/workout/${todayTemplate.id}`) : navigate('/templates')}
-        >
-          <div className="dash-col-header">
-            <Dumbbell size={16} />
-            <span>Workout</span>
-          </div>
-
-          {todayTemplate ? (
-            <>
-              <div className="dash-workout-today">
-                <div className="dash-workout-label">Today</div>
-                <div className="dash-workout-name">{todayTemplate.name}</div>
-              </div>
-              <button
-                className="btn btn-primary dash-start-btn"
-                onClick={(e) => { e.stopPropagation(); navigate(`/workout/${todayTemplate.id}`); }}
-              >
-                <Play size={16} />
-                Start
-              </button>
-            </>
-          ) : (
-            <div className="dash-rest-day">
-              <div className="dash-rest-icon">😴</div>
-              <div className="dash-workout-name">Rest Day</div>
-              <div className="dash-rest-sub">No workout scheduled</div>
-            </div>
-          )}
-
-          <div className="dash-workout-stats">
-            <div className="dash-workout-stat">
-              <span className="dash-workout-stat-val">{thisWeekCount}</span>
-              <span className="dash-workout-stat-label">this week</span>
-            </div>
-            <div className="dash-workout-stat">
-              <span className="dash-workout-stat-val">{sessions.length}</span>
-              <span className="dash-workout-stat-label">total</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Week schedule strip */}
-      <div className="dash-week-strip">
-        {weekPreview.map((day) => (
-          <div key={day.day} className={`dash-week-day ${day.isToday ? 'dash-week-day--today' : ''} ${day.template ? '' : 'dash-week-day--rest'}`}>
-            <span className="dash-week-day-name">{day.name}</span>
-            <span className="dash-week-day-workout">{day.template ?? 'Rest'}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Empty state */}
       {templates.length === 0 && (
         <div className="empty-state">
           <h3>Get Started</h3>
           <p>Create your workout splits to begin tracking.</p>
-          <button className="btn btn-primary" onClick={() => navigate('/templates')}>
-            Create Splits
-          </button>
+          <button className="btn btn-primary" onClick={() => navigate('/templates')}>Create Splits</button>
         </div>
       )}
     </div>

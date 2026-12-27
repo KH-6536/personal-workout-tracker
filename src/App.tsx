@@ -13,6 +13,7 @@ import HabitsPage from './pages/HabitsPage';
 import SchedulePage from './pages/SchedulePage';
 import ProgressPhotosPage from './pages/ProgressPhotosPage';
 import ScreenTimePage from './pages/ScreenTimePage';
+import MoneyPage from './pages/MoneyPage';
 import LoadingSpinner from './components/LoadingSpinner';
 
 function ProtectedRoutes() {
@@ -34,6 +35,7 @@ function ProtectedRoutes() {
         <Route path="habits" element={<HabitsPage />} />
         <Route path="schedule" element={<SchedulePage />} />
         <Route path="screen" element={<ScreenTimePage />} />
+        <Route path="money" element={<MoneyPage />} />
       </Route>
       <Route path="workout/:templateId" element={<ActiveWorkoutPage />} />
     </Routes>

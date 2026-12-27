@@ -5929,3 +5929,85 @@ body.is-dragging-task .grid-lane-plan { background: rgba(59, 130, 246, 0.04); ou
   .sched-desk-page .proj-pin.is-compact .proj-pin-main { flex: 1.6; }
   .sched-desk-page .proj-pin.is-compact .proj-pin-next { padding: 0.4rem 0.85rem; }
 }
+
+/* ============================================
+   Home (dashboard) redesign
+   ============================================ */
+@media (min-width: 900px) { .home-page { max-width: 980px; } }
+.home-grid { display: grid; grid-template-columns: 1fr; gap: 0.75rem; margin-bottom: 0.75rem; }
+@media (min-width: 760px) { .home-grid { grid-template-columns: 1.1fr 1fr; } }
+.home-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px; padding: 0.85rem 1rem; display: flex; flex-direction: column; gap: 0.7rem; min-width: 0; }
+.home-money, .home-habits { margin-bottom: 0.75rem; }
+.home-money { cursor: pointer; }
+.home-card-head { display: flex; justify-content: space-between; align-items: center; cursor: pointer; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); }
+.home-card-head > span { display: inline-flex; align-items: center; gap: 0.4rem; }
+.home-card-meta { text-transform: none; letter-spacing: 0; font-weight: 500; color: var(--text-muted); font-size: 0.75rem; }
+.home-eyebrow { font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.home-big { font-size: 1.6rem; font-weight: 800; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.home-mid { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.home-sub { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4; }
+.home-workout-title { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
+.home-start { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.6rem 1.1rem; font-size: 0.95rem; flex-shrink: 0; }
+.home-exercises { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.3rem; }
+.home-exercises li { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.85rem; padding: 0.3rem 0; border-top: 1px solid rgba(148, 163, 184, 0.08); }
+.home-exercises li:first-child { border-top: none; }
+.home-exercises li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-exercises em { font-style: normal; color: var(--text-muted); font-size: 0.75rem; white-space: nowrap; }
+.home-exercises .home-more { color: var(--text-muted); font-size: 0.75rem; }
+.home-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin-top: auto; }
+.home-week-day { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 0.35rem 0.1rem; border-radius: 8px; background: var(--bg-input); min-width: 0; }
+.home-week-day span { font-size: 0.62rem; color: var(--text-muted); font-weight: 700; }
+.home-week-day b { font-size: 0.66rem; font-weight: 600; color: var(--text-secondary); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-week-day.is-rest b { color: var(--text-muted); }
+.home-week-day.is-today { outline: 1px solid var(--accent); background: var(--accent-dim); }
+.home-week-day.is-today b { color: var(--text-primary); }
+.home-nutrition-body { display: flex; align-items: center; gap: 1rem; }
+.home-nutrition-body .dash-ring-container { flex-shrink: 0; width: 104px; height: 104px; margin: 0; }
+.home-nutrition-body .dash-macros { flex: 1; min-width: 0; margin: 0; }
+.home-log { align-self: flex-start; display: inline-flex; align-items: center; gap: 0.3rem; margin-top: auto; }
+.home-money-body { display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap; }
+.home-money-stats { display: flex; gap: 1.5rem; }
+.home-money-diff { display: inline-flex; align-items: center; gap: 0.25rem; font-size: 0.72rem; font-weight: 600; margin-top: 0.15rem; }
+.money-up { color: #fb923c; display: inline-flex; align-items: center; gap: 0.25rem; }
+.money-down { color: #4ade80; display: inline-flex; align-items: center; gap: 0.25rem; }
+.home-money-spark { flex: 1; min-width: 160px; height: 56px; display: flex; align-items: flex-end; gap: 2px; }
+.home-money-spark span { flex: 1 1 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; border-bottom: 1px solid var(--border); }
+.home-money-spark i { display: block; background: var(--accent); border-radius: 2px 2px 0 0; min-height: 2px; }
+.home-money-spark span.is-today i { background: var(--text-primary); }
+.home-money-spark span.is-future { opacity: 0.35; }
+.home-habit-row { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.home-habit { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.78rem; padding: 0.3rem 0.65rem; border-radius: 999px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text-secondary); cursor: pointer; }
+.home-habit.is-done { border-color: rgba(34, 197, 94, 0.5); background: rgba(34, 197, 94, 0.12); color: var(--text-primary); }
+.home-vitals { margin-bottom: 1rem; }
+
+/* ============================================
+   Money page
+   ============================================ */
+@media (min-width: 900px) { .money-page { max-width: 960px; } }
+.money-error { background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.4); color: var(--text-primary); border-radius: 10px; padding: 0.6rem 0.8rem; font-size: 0.82rem; margin: 0.5rem 0 0.75rem; }
+.money-hero { text-align: center; margin: 0.25rem 0 1rem; }
+.money-hero-label { font-size: 0.8rem; color: var(--text-secondary); }
+.money-hero-num { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.money-hero-sub { display: flex; justify-content: center; flex-wrap: wrap; gap: 0.3rem 1rem; font-size: 0.8rem; color: var(--text-secondary); }
+.money-days { display: flex; gap: 2px; height: 120px; }
+.money-day { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.money-day-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; border-bottom: 1px solid var(--border); }
+.money-day-bar { background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+.money-day.is-today .money-day-bar { background: var(--text-primary); }
+.money-day.is-future .money-day-col { opacity: 0.35; }
+.money-day-label { font-size: 0.62rem; color: var(--text-muted); text-align: center; height: 1em; margin-top: 3px; }
+.money-tx-amt { font-size: 0.85rem; font-variant-numeric: tabular-nums; text-align: right; display: flex; flex-direction: column; white-space: nowrap; }
+.money-tx-amt.is-in { color: #4ade80; }
+.money-tx-amt em { font-style: normal; font-size: 0.68rem; color: var(--text-muted); }
+.money-balances { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.money-balance { display: flex; flex-direction: column; padding: 0.5rem 0.75rem; border-radius: 10px; background: var(--bg-input); min-width: 110px; }
+.money-balance span { font-size: 0.7rem; color: var(--text-muted); font-weight: 700; }
+.money-balance b { font-variant-numeric: tabular-nums; }
+.money-currency { width: auto; padding: 0.3rem 0.5rem; font-size: 0.8rem; }
+.money-token { margin-top: 0.4rem; font-family: ui-monospace, monospace; }
+.money-home { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.8rem; }
+.money-home select { width: auto; }
+.money-safe { display: flex; gap: 0.35rem; align-items: center; margin-top: 0.75rem; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.money-page .screen-lists > :last-child { grid-column: auto; }
