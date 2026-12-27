@@ -12,6 +12,7 @@ import NutritionAnalyticsPage from './pages/NutritionAnalyticsPage';
 import HabitsPage from './pages/HabitsPage';
 import SchedulePage from './pages/SchedulePage';
 import ProgressPhotosPage from './pages/ProgressPhotosPage';
+import ScreenTimePage from './pages/ScreenTimePage';
 import LoadingSpinner from './components/LoadingSpinner';
 
 function ProtectedRoutes() {
@@ -32,6 +33,7 @@ function ProtectedRoutes() {
         <Route path="nutrition/analytics" element={<NutritionAnalyticsPage />} />
         <Route path="habits" element={<HabitsPage />} />
         <Route path="schedule" element={<SchedulePage />} />
+        <Route path="screen" element={<ScreenTimePage />} />
       </Route>
       <Route path="workout/:templateId" element={<ActiveWorkoutPage />} />
     </Routes>

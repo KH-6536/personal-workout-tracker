@@ -386,3 +386,13 @@ export interface DailyNote {
   created_at: string;
   updated_at: string;
 }
+
+export interface ScreenTimeHour {
+  user_id: string;
+  hour_start: string; // ISO, start of a UTC clock hour
+  active_seconds: number;
+  apps: [string, number][];
+  domains: [string, number][];
+  titles: [string, string, number][];
+  updated_at: string;
+}
