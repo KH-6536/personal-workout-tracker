@@ -95,6 +95,7 @@ async function sync(admin: Any, userId: string, conn: Any, days: number) {
         throw e;
       }
       const rows = [];
+      const seen = new Map<string, number>();
       for (const t of st?.transactions ?? []) {
         const value = Number(t.amount?.value ?? 0);
         const currency = t.amount?.currency ?? b.currency;
@@ -102,11 +103,15 @@ async function sync(admin: Any, userId: string, conn: Any, days: number) {
         const amount = Math.abs(value);
         const r = await rateTo(token, currency, home, rates);
         const d = t.details ?? {};
-        const ref = t.referenceNumber ?? `${t.date}-${value}-${currency}`;
+        // One Wise reference can cover several lines (e.g. a conversion and its fee): give each its own key.
+        const base = `${String(t.referenceNumber ?? `${t.date}-${value}-${currency}`)}:${b.id}:${out ? 'o' : 'i'}`;
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        const ref = n === 1 ? base : `${base}#${n}`;
         rows.push({
           user_id: userId,
           profile_id: prof.id,
-          reference: `${String(ref)}:${b.id}`,
+          reference: ref,
           occurred_at: t.date,
           direction: out ? 'out' : 'in',
           kind: d.type ?? null,
@@ -182,7 +187,7 @@ Deno.serve(async (req) => {
       const needsBackfill = !Array.isArray(conn.profiles) || conn.profiles.length === 0;
       const backfillDays = Number(body.days) > 0 ? Number(body.days) : needsBackfill ? 365 : 0;
       if (backfillDays > 0) {
-        await admin.from('wise_transactions').delete().eq('user_id', user.id).is('profile_id', null);
+        await admin.from('wise_transactions').delete().eq('user_id', user.id);
         const result = await sync(admin, user.id, { ...conn, profiles: await listProfiles(conn.api_token) }, backfillDays);
         return json({ ok: true, backfilled: backfillDays, ...result });
       }
