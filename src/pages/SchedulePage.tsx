@@ -362,6 +362,16 @@ export default function SchedulePage() {
     });
   };
 
+  /** Drawn on the plan column: a new task, already time-blocked. Goes into the project you're filtering by. */
+  const createPlannedTask = (title: string, start: number, duration: number) =>
+    tk.addTask({
+      title,
+      scheduled_date: dateStr,
+      start_time: toTime(start),
+      duration_min: Math.max(15, duration),
+      project_id: effectiveFilter !== 'all' && effectiveFilter !== 'none' ? effectiveFilter : null,
+    });
+
   const dateNav = (
     <div className="sched-datebar">
       <button className="sched-datebar-btn" onClick={() => setDateStr((d) => shiftDate(d, -1))} aria-label="Previous day">
@@ -453,6 +463,7 @@ export default function SchedulePage() {
                     blocks={visibleBlocks}
                     feedById={feedById}
                     onDropTask={dropTask}
+                    onCreateTask={createPlannedTask}
                     onUpdateTask={tk.updateTask}
                     onOpenTask={setEditingTask}
                     onOpenBlock={setEditingBlock}

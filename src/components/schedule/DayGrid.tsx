@@ -46,7 +46,7 @@ function fmtDur(mins: number) {
 
 export default function DayGrid({
   date, axisStart, nowMin, tasks, labelsById, blocks, feedById,
-  onDropTask, onUpdateTask, onOpenTask, onOpenBlock, onToggleBlock, tzLabel, screen,
+  onDropTask, onCreateTask, onUpdateTask, onOpenTask, onOpenBlock, onToggleBlock, tzLabel, screen,
 }: {
   date: string;
   axisStart: number;          // minutes from midnight where the day begins
@@ -56,6 +56,8 @@ export default function DayGrid({
   blocks: TimeBlockWithCategory[];
   feedById: Map<string, CalendarFeed>;
   onDropTask: (id: string, start: number, duration: number) => void;
+  /** Create a new task planned at this time (drag or click on empty time in the plan column). */
+  onCreateTask?: (title: string, start: number, duration: number) => Promise<unknown> | void;
   onUpdateTask: (id: string, patch: TaskInput) => void;
   onOpenTask: (t: Task) => void;
   onOpenBlock: (b: TimeBlockWithCategory) => void;
@@ -72,6 +74,9 @@ export default function DayGrid({
   const planRef = useRef<HTMLDivElement>(null);
   const [ghost, setGhost] = useState<{ start: number; duration: number } | null>(null);
   const [resizing, setResizing] = useState<{ id: string; duration: number } | null>(null);
+  // A block being drawn on empty time, then named.
+  const [draft, setDraft] = useState<{ start: number; end: number; naming: boolean } | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
 
   // Open the day scrolled to "now" (or the first thing on it).
   useEffect(() => {
@@ -129,6 +134,49 @@ export default function DayGrid({
     return Math.max(axisStart, Math.min(axisEnd - SNAP, snapped));
   };
 
+  /** Minute under the pointer, snapped, with no drag offset. */
+  const rawMinute = (clientY: number, round: 'floor' | 'ceil' | 'round' = 'floor') => {
+    const rect = planRef.current!.getBoundingClientRect();
+    const raw = axisStart + (clientY - rect.top) / PPM;
+    const snapped = Math[round](raw / SNAP) * SNAP;
+    return Math.max(axisStart, Math.min(axisEnd, snapped));
+  };
+
+  const startDraw = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onCreateTask || e.button !== 0 || e.pointerType === 'touch') return;
+    if ((e.target as HTMLElement).closest('.grid-task, .grid-draft, button, input')) return;
+    e.preventDefault();
+    const anchor = Math.min(rawMinute(e.clientY, 'floor'), axisEnd - SNAP);
+    const startY = e.clientY;
+    let moved = false;
+    let range = { start: anchor, end: anchor + SNAP };
+    setDraftTitle('');
+    setDraft({ ...range, naming: false });
+    const move = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientY - startY) > 4) moved = true;
+      if (!moved) return;
+      const m = rawMinute(ev.clientY, ev.clientY >= startY ? 'ceil' : 'floor');
+      range = m > anchor ? { start: anchor, end: Math.max(anchor + SNAP, m) } : { start: Math.min(m, anchor), end: anchor + SNAP };
+      setDraft({ ...range, naming: false });
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      // A plain click makes a 30 minute block.
+      if (!moved) range = { start: anchor, end: Math.min(axisEnd, anchor + 30) };
+      setDraft({ ...range, naming: true });
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+
+  const commitDraft = () => {
+    const title = draftTitle.trim();
+    if (draft && title && onCreateTask) void onCreateTask(title, draft.start, draft.end - draft.start);
+    setDraft(null);
+    setDraftTitle('');
+  };
+
   const startResize = (e: React.PointerEvent, t: Task) => {
     e.preventDefault();
     e.stopPropagation();
@@ -161,7 +209,7 @@ export default function DayGrid({
     <div className={`grid-wrap ${screen ? 'has-screen' : ''}`}>
       <div className="grid-head">
         <div className="grid-head-gutter">{tzLabel}</div>
-        <div className="grid-head-col"><ListTodo size={14} /> Task plan <span>drag tasks in</span></div>
+        <div className="grid-head-col"><ListTodo size={14} /> Task plan <span>drag to create or drop tasks in</span></div>
         <div className="grid-head-col"><CalendarClock size={14} /> Calendar</div>
         {screen && (
           <Link to="/screen" className="grid-head-col grid-head-screen" title="Computer activity from ActivityWatch. Open Screen time">
@@ -187,6 +235,7 @@ export default function DayGrid({
           <div
             className={`grid-lane grid-lane-plan ${ghost ? 'is-over' : ''}`}
             ref={planRef}
+            onPointerDown={startDraw}
             onDragOver={(e) => {
               if (!drag.taskId) return;
               e.preventDefault();
@@ -210,9 +259,9 @@ export default function DayGrid({
               <div key={`s${b.id}`} className="grid-shadow" style={{ top: y(start), height: (end - start) * PPM }} />
             ))}
 
-            {tasks.length === 0 && !ghost && (
+            {tasks.length === 0 && !ghost && !draft && (
               <div className="grid-plan-hint" style={{ top: nowMin != null ? y(nowMin) + 24 : 40 }}>
-                Drag a task here to give it a time
+                {onCreateTask ? 'Drag on empty time to create a task, or drag one in' : 'Drag a task here to give it a time'}
               </div>
             )}
 
@@ -269,6 +318,27 @@ export default function DayGrid({
                 </div>
               );
             })}
+
+            {draft && (
+              <div className={`grid-draft ${draft.naming ? 'is-naming' : ''}`}
+                style={{ top: y(draft.start) + 1, height: Math.max(26, (draft.end - draft.start) * PPM - 2) }}>
+                <div className="grid-draft-time">{fmtMinutes(draft.start)} to {fmtMinutes(draft.end)} · {fmtDur(draft.end - draft.start)}</div>
+                {draft.naming && (
+                  <input
+                    className="grid-draft-input"
+                    autoFocus
+                    placeholder="What are you doing? Enter to save"
+                    value={draftTitle}
+                    onChange={(e) => setDraftTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') { e.preventDefault(); commitDraft(); }
+                      if (e.key === 'Escape') { setDraft(null); setDraftTitle(''); }
+                    }}
+                    onBlur={commitDraft}
+                  />
+                )}
+              </div>
+            )}
 
             {ghost && (
               <div className="grid-ghost" style={{ top: y(ghost.start), height: Math.max(20, ghost.duration * PPM) }}>
